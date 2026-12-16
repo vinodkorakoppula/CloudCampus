@@ -1,0 +1,730 @@
+name: EduCloud DevSecOps CI/CD Pipeline
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      publish_images:
+        description: "Publish scanned images to Docker Hub (main/dispatch)"
+        type: boolean
+        default: true
+      deploy_to_eks:
+        description: "Promote tested digests to EKS after DAST"
+        type: boolean
+        default: true
+      run_k6_baseline:
+        description: "Run k6 baseline availability test after EKS deploy"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: educloud-devsecops-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOCKERHUB_NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE || 'educloud' }}
+  EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'educloud-eks-lab' }}
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-2' }}
+  K8S_NAMESPACE: ${{ vars.K8S_NAMESPACE || 'educloud' }}
+  GRYPE_SEVERITY_CUTOFF: ${{ vars.GRYPE_SEVERITY_CUTOFF || 'critical' }}
+
+jobs:
+  # ============================================================================
+  # STAGE 1: Checkout & Build Metadata
+  # ============================================================================
+  checkout_meta:
+    name: Stage 1 - Checkout & Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      should_publish: ${{ steps.meta.outputs.should_publish }}
+      should_deploy: ${{ steps.meta.outputs.should_deploy }}
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Compute immutable image tags and promotion flags
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA::12}"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "image_tag=sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            echo "release_tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "release_tag=" >> "$GITHUB_OUTPUT"
+          fi
+
+          PUBLISH="false"
+          DEPLOY="false"
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            PUBLISH="true"
+            DEPLOY="true"
+          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            PUBLISH="${{ inputs.publish_images }}"
+            DEPLOY="${{ inputs.deploy_to_eks }}"
+          fi
+          echo "should_publish=${PUBLISH}" >> "$GITHUB_OUTPUT"
+          echo "should_deploy=${DEPLOY}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### EduCloud Pipeline Run"
+            echo "- **Commit**: \`${GITHUB_SHA}\`"
+            echo "- **Branch/Ref**: \`${GITHUB_REF_NAME}\`"
+            echo "- **Immutable Tag**: \`sha-${SHORT_SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ============================================================================
+  # STAGE 2 & 3: Dependency Install, Unit Tests & Coverage (All 8 Services + Common)
+  # ============================================================================
+  unit_tests:
+    name: Stage 2-3 - Unit Tests (${{ matrix.target.name }})
+    needs: checkout_meta
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        target:
+          - { name: "common", path: "app/packages/common", install_common: "false" }
+          - { name: "api-gateway", path: "app/services/api-gateway", install_common: "true" }
+          - { name: "user-service", path: "app/services/user-service", install_common: "true" }
+          - { name: "course-service", path: "app/services/course-service", install_common: "true" }
+          - { name: "enrollment-service", path: "app/services/enrollment-service", install_common: "true" }
+          - { name: "progress-service", path: "app/services/progress-service", install_common: "true" }
+          - { name: "assessment-service", path: "app/services/assessment-service", install_common: "true" }
+          - { name: "notification-service", path: "app/services/notification-service", install_common: "true" }
+          - { name: "frontend", path: "app/services/frontend", install_common: "false" }
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install locked dependencies
+        uses: ./.github/actions/setup-educloud-node
+        with:
+          working-directory: ${{ matrix.target.path }}
+          install-common: ${{ matrix.target.install_common }}
+
+      - name: Run unit tests with coverage
+        working-directory: ${{ matrix.target.path }}
+        run: |
+          mkdir -p test-reports
+          npm run test:coverage 2>&1 | tee "test-reports/${{ matrix.target.name }}-test.txt"
+
+      - name: Upload test & coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: test-report-${{ matrix.target.name }}
+          path: |
+            ${{ matrix.target.path }}/test-reports/
+            ${{ matrix.target.path }}/coverage/
+          retention-days: 14
+
+  # ============================================================================
+  # STAGE 4: SAST (Semgrep Community Edition)
+  # ============================================================================
+  sast_semgrep:
+    name: Stage 4 - SAST (Semgrep CE)
+    needs: checkout_meta
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Run Semgrep Community Edition
+        id: semgrep
+        run: |
+          mkdir -p reports
+          docker run --rm \
+            -v "${{ github.workspace }}:/src" \
+            semgrep/semgrep:1.99.0 \
+            semgrep scan \
+              --config p/javascript \
+              --config p/react \
+              --config p/nodejs \
+              --severity ERROR \
+              --sarif --output /src/reports/semgrep.sarif \
+              --json --output /src/reports/semgrep.json \
+              --error \
+              /src/app
+
+      - name: Upload Semgrep reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sast-semgrep-report
+          path: reports/semgrep.*
+          retention-days: 14
+
+  # ============================================================================
+  # STAGE 5: SCA / Dependency Scanning (OSV-Scanner + npm audit)
+  # ============================================================================
+  sca_dependencies:
+    name: Stage 5 - SCA (OSV-Scanner & npm audit)
+    needs: checkout_meta
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Run OSV-Scanner across all package-lock.json files
+        run: |
+          mkdir -p reports
+          docker run --rm \
+            -v "${{ github.workspace }}:/src:ro" \
+            ghcr.io/google/osv-scanner:v1.9.1 \
+            --recursive --format json /src/app > reports/osv-scanner.json || OSV_EXIT=$?
+          docker run --rm \
+            -v "${{ github.workspace }}:/src:ro" \
+            ghcr.io/google/osv-scanner:v1.9.1 \
+            --recursive /src/app | tee reports/osv-scanner.txt || true
+          exit "${OSV_EXIT:-0}"
+
+      - name: Run supplementary npm audit (report)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "20.18.1"
+
+      - name: Collect npm audit reports
+        run: |
+          for dir in app/packages/common app/services/*; do
+            name="$(basename "$dir")"
+            npm --prefix "$dir" audit --omit=dev --json > "reports/npm-audit-${name}.json" || true
+          done
+
+      - name: Upload SCA reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sca-dependency-reports
+          path: reports/
+          retention-days: 14
+
+  # ============================================================================
+  # STAGE 6: Repository Secret Scanning (Gitleaks)
+  # ============================================================================
+  secret_scan_gitleaks:
+    name: Stage 6 - Secret Scan (Gitleaks)
+    needs: checkout_meta
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history for secret scan
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        run: |
+          mkdir -p reports
+          docker run --rm \
+            -v "${{ github.workspace }}:/repo" \
+            zricethezav/gitleaks:v8.21.2 \
+            detect --source /repo --config /repo/.gitleaks.toml \
+            --report-format json --report-path /repo/reports/gitleaks.json \
+            --verbose
+
+      - name: Upload Gitleaks report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: secret-scan-gitleaks
+          path: reports/gitleaks.json
+          retention-days: 14
+
+  # ============================================================================
+  # STAGE 7: Filesystem Vulnerability Scan (Grype on app/)
+  # ============================================================================
+  filesystem_scan_grype:
+    name: Stage 7 - Filesystem Scan (Grype)
+    needs: checkout_meta
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Scan app/ directory with Grype
+        uses: anchore/scan-action@869c549e657a088dc0441b08ce4fc0ecdac2bb65 # v5
+        with:
+          path: "app"
+          fail-build: "true"
+          severity-cutoff: ${{ env.GRYPE_SEVERITY_CUTOFF }}
+          output-format: "json"
+
+      - name: Upload Grype filesystem report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: grype-filesystem-report
+          path: results.json
+          retention-days: 14
+
+  # ============================================================================
+  # STAGE 8: IaC & Configuration Scan (Checkov on Terraform, Dockerfiles, K8s)
+  # ============================================================================
+  iac_scan_checkov:
+    name: Stage 8 - IaC Scan (Checkov)
+    needs: checkout_meta
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Render Kustomize manifests & run Checkov
+        run: |
+          mkdir -p reports rendered-k8s
+          kubectl kustomize k8s/overlays/eks > rendered-k8s/manifests.yaml
+          kubectl kustomize k8s/network-policies > rendered-k8s/network-policies.yaml
+
+          docker run --rm \
+            -v "${{ github.workspace }}:/work" \
+            bridgecrewio/checkov:3.2.330 \
+            --config-file /work/.checkov.yaml \
+            -d /work/infra/terraform \
+            -d /work/app/services \
+            -d /work/rendered-k8s \
+            --output cli --output json \
+            --output-file-path /work/reports
+
+      - name: Upload Checkov IaC report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: iac-checkov-report
+          path: reports/
+          retention-days: 14
+
+  # ============================================================================
+  # STAGE 9: Build Application Artifacts (Frontend dist + Backend sources)
+  # ============================================================================
+  build_app_artifacts:
+    name: Stage 9 - Build App Artifacts
+    needs:
+      - unit_tests
+      - sast_semgrep
+      - sca_dependencies
+      - secret_scan_gitleaks
+      - filesystem_scan_grype
+      - iac_scan_checkov
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Build frontend bundle
+        uses: ./.github/actions/setup-educloud-node
+        with:
+          working-directory: app/services/frontend
+          install-common: "false"
+
+      - name: Compile frontend & stage clean build outputs
+        run: |
+          npm --prefix app/services/frontend run build
+          mkdir -p dist-artifacts/frontend dist-artifacts/services
+          cp -r app/services/frontend/dist/* dist-artifacts/frontend/
+          cp -r app/packages/common/src dist-artifacts/common-src
+          for svc in api-gateway user-service course-service enrollment-service progress-service assessment-service notification-service; do
+            mkdir -p "dist-artifacts/services/${svc}"
+            cp -r "app/services/${svc}/src" "dist-artifacts/services/${svc}/"
+            cp "app/services/${svc}/package.json" "app/services/${svc}/package-lock.json" "dist-artifacts/services/${svc}/"
+          done
+
+      - name: Upload application build artifacts (no secrets)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: educloud-app-artifacts
+          path: dist-artifacts/
+          retention-days: 14
+
+  # ============================================================================
+  # STAGE 10 & 11: Build Container Images + Grype Scan + Syft SBOM (Before Push)
+  # ============================================================================
+  build_and_scan_images:
+    name: Stage 10-11 - Build & Scan (${{ matrix.service }})
+    needs: [checkout_meta, build_app_artifacts]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - frontend
+          - api-gateway
+          - user-service
+          - course-service
+          - enrollment-service
+          - progress-service
+          - assessment-service
+          - notification-service
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build container image locally (not pushed yet)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ./app
+          file: ./app/services/${{ matrix.service }}/Dockerfile
+          load: true
+          push: false
+          tags: |
+            ${{ env.DOCKERHUB_NAMESPACE }}/educloud-${{ matrix.service }}:${{ needs.checkout_meta.outputs.image_tag }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+      - name: Generate Syft SBOM (SPDX JSON)
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          image: ${{ env.DOCKERHUB_NAMESPACE }}/educloud-${{ matrix.service }}:${{ needs.checkout_meta.outputs.image_tag }}
+          format: spdx-json
+          output-file: sbom-${{ matrix.service }}.spdx.json
+
+      - name: Scan SBOM with OSV-Scanner (supplementary)
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}:/work:ro" \
+            ghcr.io/google/osv-scanner:v1.9.1 \
+            --sbom="/work/sbom-${{ matrix.service }}.spdx.json" \
+            --format json > "osv-sbom-${{ matrix.service }}.json" || true
+
+      - name: Scan built image with Grype
+        uses: anchore/scan-action@869c549e657a088dc0441b08ce4fc0ecdac2bb65 # v5
+        with:
+          image: ${{ env.DOCKERHUB_NAMESPACE }}/educloud-${{ matrix.service }}:${{ needs.checkout_meta.outputs.image_tag }}
+          fail-build: "true"
+          severity-cutoff: ${{ env.GRYPE_SEVERITY_CUTOFF }}
+          output-format: json
+
+      - name: Upload SBOM & Grype image scan report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: image-security-${{ matrix.service }}
+          path: |
+            sbom-${{ matrix.service }}.spdx.json
+            osv-sbom-${{ matrix.service }}.json
+            results.json
+          retention-days: 14
+
+  # ============================================================================
+  # STAGE 12: Publish Approved Images to Docker Hub & Record Immutable Digests
+  # ============================================================================
+  publish_dockerhub:
+    name: Stage 12 - Publish to Docker Hub
+    needs: [checkout_meta, build_and_scan_images]
+    if: needs.checkout_meta.outputs.should_publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push all 8 approved images and capture digests
+        id: push
+        run: |
+          set -euo pipefail
+          IMAGE_TAG="${{ needs.checkout_meta.outputs.image_tag }}"
+          RELEASE_TAG="${{ needs.checkout_meta.outputs.release_tag }}"
+          echo "{}" > digests.json
+
+          for svc in frontend api-gateway user-service course-service enrollment-service progress-service assessment-service notification-service; do
+            REPO="docker.io/${{ env.DOCKERHUB_NAMESPACE }}/educloud-${svc}"
+            TAGS=("${REPO}:${IMAGE_TAG}")
+            if [[ -n "$RELEASE_TAG" ]]; then
+              TAGS+=("${REPO}:${RELEASE_TAG}")
+            fi
+
+            TAG_ARGS=()
+            for t in "${TAGS[@]}"; do
+              TAG_ARGS+=(-t "$t")
+            done
+
+            docker buildx build \
+              --file "./app/services/${svc}/Dockerfile" \
+              "${TAG_ARGS[@]}" \
+              --cache-from "type=gha,scope=${svc}" \
+              --push \
+              --metadata-file "/tmp/meta-${svc}.json" \
+              ./app
+
+            DIGEST=$(jq -r '.["containerimage.digest"]' "/tmp/meta-${svc}.json")
+            echo "Published ${REPO}@${DIGEST}"
+            jq --arg svc "$svc" --arg ref "${REPO}@${DIGEST}" --arg tag "$IMAGE_TAG" \
+              '.[$svc] = {imageRef: $ref, tag: $tag}' digests.json > digests.tmp && mv digests.tmp digests.json
+          done
+
+          cat digests.json
+
+      - name: Attest build provenance (optional when ENABLE_ATTESTATIONS=true)
+        if: vars.ENABLE_ATTESTATIONS == 'true'
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: digests.json
+
+      - name: Upload published image digest manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: published-image-digests
+          path: digests.json
+          retention-days: 30
+
+  # ============================================================================
+  # STAGE 13: Isolated Test Environment + Health Checks + OWASP ZAP Baseline DAST
+  # ============================================================================
+  dast_isolated_test:
+    name: Stage 13 - Isolated DAST (OWASP ZAP Baseline)
+    needs: [checkout_meta, publish_dockerhub]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Download published image digests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: published-image-digests
+
+      - name: Log in to Docker Hub (for private repo pull if enabled)
+        if: vars.DOCKERHUB_PRIVATE == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Boot isolated test deployment with exact @sha256 digests
+        run: |
+          set -euo pipefail
+          cat <<EOF > app/.env
+          POSTGRES_USER=educloud_dast
+          POSTGRES_PASSWORD=$(openssl rand -hex 16)
+          JWT_SECRET=$(openssl rand -hex 32)
+          SEED_DEMO_DATA=true
+          FRONTEND_PORT=8080
+          GATEWAY_PORT=3000
+          EOF
+
+          python3 - <<'PY'
+          import json, yaml
+          digests = json.load(open('digests.json'))
+          dc = yaml.safe_load(open('app/docker-compose.yml'))
+          for svc, info in digests.items():
+              dc['services'][svc].pop('build', None)
+              dc['services'][svc]['image'] = info['imageRef']
+          yaml.safe_dump(dc, open('app/docker-compose.dast.yml', 'w'), sort_keys=False)
+          PY
+
+          docker compose -f app/docker-compose.dast.yml --env-file app/.env up -d
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:3000/api/health/services >/dev/null && curl -fsS http://localhost:8080/health/live >/dev/null; then
+              echo "Isolated DAST environment healthy on attempt $i"
+              break
+            fi
+            sleep 3
+          done
+
+      - name: Run OWASP ZAP Baseline scan against isolated test deployment
+        run: |
+          mkdir -p zap-reports
+          chmod 777 zap-reports
+          ZAP_EXIT=0
+          docker run --rm --network host \
+            -v "${{ github.workspace }}/zap-reports:/zap/wrk:rw" \
+            -v "${{ github.workspace }}/.zap/rules.tsv:/zap/rules.tsv:ro" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py \
+              -t http://localhost:8080 \
+              -c /zap/rules.tsv \
+              -r zap-baseline-report.html \
+              -J zap-baseline-report.json \
+              -w zap-baseline-report.md || ZAP_EXIT=$?
+
+          # Exit code 2 indicates WARN-only findings; exit code 1 indicates FAIL findings.
+          if [[ "$ZAP_EXIT" -eq 1 || "$ZAP_EXIT" -gt 2 ]]; then
+            echo "OWASP ZAP detected FAIL-level findings (exit=$ZAP_EXIT)"
+            exit 1
+          fi
+
+      - name: Tear down isolated DAST test deployment
+        if: always()
+        run: |
+          docker compose -f app/docker-compose.dast.yml down -v || true
+          rm -f app/.env app/docker-compose.dast.yml
+
+      - name: Upload OWASP ZAP DAST reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dast-owasp-zap-report
+          path: zap-reports/
+          retention-days: 14
+
+  # ============================================================================
+  # STAGE 14: Deploy Approved Image Digests to Amazon EKS (Protected Environment)
+  # ============================================================================
+  deploy_eks:
+    name: Stage 14 - Deploy to Amazon EKS
+    needs: [checkout_meta, dast_isolated_test]
+    if: needs.checkout_meta.outputs.should_deploy == 'true' && vars.AWS_OIDC_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: educloud-eks
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Download tested image digests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: published-image-digests
+
+      - name: Configure AWS credentials via GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Update kubeconfig for existing EKS cluster
+        run: |
+          aws eks update-kubeconfig \
+            --region "${{ env.AWS_REGION }}" \
+            --name "${{ env.EKS_CLUSTER_NAME }}"
+          kubectl get nodes -o wide
+
+      - name: Configure namespace, runtime secrets, and optional Docker Hub pull secret
+        env:
+          PGUSER: ${{ secrets.EDUCLOUD_PGUSER }}
+          PGPASSWORD: ${{ secrets.EDUCLOUD_PGPASSWORD }}
+          JWT_SECRET: ${{ secrets.EDUCLOUD_JWT_SECRET }}
+        run: |
+          set -euo pipefail
+          kubectl create namespace "${{ env.K8S_NAMESPACE }}" --dry-run=client -o yaml | kubectl apply -f -
+
+          if [[ -z "${PGPASSWORD}" || -z "${JWT_SECRET}" ]]; then
+            echo "::error::EDUCLOUD_PGPASSWORD and EDUCLOUD_JWT_SECRET must be set in educloud-eks Environment secrets."
+            exit 1
+          fi
+
+          kubectl -n "${{ env.K8S_NAMESPACE }}" create secret generic educloud-secrets \
+            --from-literal=PGUSER="${PGUSER:-educloud}" \
+            --from-literal=PGPASSWORD="${PGPASSWORD}" \
+            --from-literal=JWT_SECRET="${JWT_SECRET}" \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+          if [[ "${{ vars.DOCKERHUB_PRIVATE }}" == "true" ]]; then
+            kubectl -n "${{ env.K8S_NAMESPACE }}" create secret docker-registry dockerhub-regcred \
+              --docker-server=https://index.docker.io/v1/ \
+              --docker-username="${{ secrets.DOCKERHUB_USERNAME }}" \
+              --docker-password="${{ secrets.DOCKERHUB_TOKEN }}" \
+              --dry-run=client -o yaml | kubectl apply -f -
+            kubectl -n "${{ env.K8S_NAMESPACE }}" patch serviceaccount default \
+              -p '{"imagePullSecrets":[{"name":"dockerhub-regcred"}]}'
+          fi
+
+      - name: Pin exact @sha256 image digests in Kustomize & deploy
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, yaml
+          digests = json.load(open('digests.json'))
+          path = 'k8s/overlays/eks/kustomization.yaml'
+          k = yaml.safe_load(open(path))
+          for img in k['images']:
+              svc = img['name'].split('/')[-1]
+              if svc in digests:
+                  repo, digest = digests[svc]['imageRef'].split('@')
+                  img['newName'] = repo
+                  img.pop('newTag', None)
+                  img['digest'] = digest
+          yaml.safe_dump(k, open(path, 'w'), sort_keys=False)
+          PY
+
+          kubectl apply -k k8s/overlays/eks
+
+          for deploy in postgres user-service course-service enrollment-service progress-service assessment-service notification-service api-gateway frontend; do
+            kubectl -n "${{ env.K8S_NAMESPACE }}" rollout status "deployment/${deploy}" --timeout=300s
+          done
+
+      - name: Verify pods, endpoints, and run end-to-end acceptance + k6 baseline
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "20.18.1"
+
+      - name: Run EKS smoke, E2E student workflow, and k6 baseline test
+        run: |
+          set -euo pipefail
+          kubectl -n "${{ env.K8S_NAMESPACE }}" get deployments,pods,svc,pdb,ingress -o wide
+
+          ALB_HOST=""
+          for i in $(seq 1 30); do
+            ALB_HOST=$(kubectl -n "${{ env.K8S_NAMESPACE }}" get ingress educloud-ingress -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+            if [[ -n "$ALB_HOST" ]]; then
+              break
+            fi
+            sleep 10
+          done
+
+          if [[ -z "$ALB_HOST" ]]; then
+            echo "::error::ALB Ingress hostname was not provisioned in time."
+            exit 1
+          fi
+
+          ALB_URL="http://${ALB_HOST}"
+          echo "Waiting for ALB endpoint ${ALB_URL}..."
+          for i in $(seq 1 30); do
+            if curl -fsS "${ALB_URL}/api/health/services" >/dev/null; then
+              break
+            fi
+            sleep 10
+          done
+
+          EDUCLOUD_BASE_URL="${ALB_URL}" node --test app/tests/e2e/acceptance.test.mjs
+
+          if [[ "${{ inputs.run_k6_baseline || 'true' }}" == "true" ]]; then
+            docker run --rm -i \
+              -v "${{ github.workspace }}:/work" \
+              -w /work \
+              -e BASE_URL="${ALB_URL}" \
+              -e VUS=5 \
+              -e DURATION=2m \
+              grafana/k6:0.54.0 run tests/load/k6-baseline.js
+          fi
+
+      - name: Upload EKS deployment digests & k6 baseline results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: eks-deployment-evidence
+          path: |
+            digests.json
+            k6-summary.json
+          retention-days: 30

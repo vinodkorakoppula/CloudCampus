@@ -1,0 +1,9 @@
+# OWASP ZAP Baseline rules for EduCloud isolated test environment.
+# Format: <rule_id>\t<IGNORE|INFO|WARN|FAIL>
+10015	WARN	(Incomplete or No Cache-control Header Set)
+10021	WARN	(X-Content-Type-Options Header Missing)
+10035	WARN	(Strict-Transport-Security Header Not Set - HTTP lab ALB)
+10038	WARN	(Content Security Policy Header Not Set)
+10049	IGNORE	(Storable and Cacheable Content)
+10096	WARN	(Timestamp Disclosure)
+10098	WARN	(Cross-Domain Misconfiguration)

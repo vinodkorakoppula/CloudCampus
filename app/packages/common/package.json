@@ -1,0 +1,15 @@
+{
+  "name": "@educloud/common",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Shared logging, error handling, auth, HTTP client, DB pool, and lifecycle helpers for EduCloud services",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "test:coverage": "node --test --experimental-test-coverage test/*.test.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "pg": "^8.13.1"
+  }
+}

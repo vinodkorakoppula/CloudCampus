@@ -1,0 +1,15 @@
+title = "EduCloud Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow clearly synthetic local/example templates and unit-test fixtures"
+paths = [
+  '''app/\.env\.example$''',
+  '''k8s/base/secret\.example\.yaml$''',
+  '''app/tests/''',
+  '''app/packages/common/test/''',
+  '''app/services/.+/test/''',
+  '''docs/'''
+]

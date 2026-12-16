@@ -1,0 +1,180 @@
+name: Stage 4 - Controlled EKS Upgrade & Node Maintenance
+
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: "Controlled upgrade phase to execute"
+        required: true
+        default: "precheck"
+        type: choice
+        options:
+          - precheck
+          - upgrade-control-plane-and-addons
+          - upgrade-nodegroup
+          - postcheck
+      target_kubernetes_version:
+        description: "Next single minor Kubernetes version (e.g. 1.37)"
+        required: true
+        default: "1.37"
+        type: string
+      aws_region:
+        description: "AWS region"
+        required: true
+        default: "us-east-2"
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: educloud-stage4-eks-upgrade-${{ inputs.aws_region }}
+  cancel-in-progress: false
+
+env:
+  TF_WORKING_DIR: infra/terraform
+  TF_VERSION: "1.17.3"
+  AWS_REGION: ${{ inputs.aws_region }}
+  CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'educloud-eks-lab' }}
+  K8S_NAMESPACE: ${{ vars.K8S_NAMESPACE || 'educloud' }}
+
+jobs:
+  eks_upgrade_phase:
+    name: Stage 4 - ${{ inputs.phase }}
+    runs-on: ubuntu-latest
+    if: vars.AWS_OIDC_ENABLED == 'true'
+    environment:
+      name: infrastructure-apply
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Authenticate to AWS via GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_APPLY_ARN || secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Setup Node.js for acceptance checks
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "20.18.1"
+
+      - name: Configure kubeconfig
+        run: |
+          aws eks update-kubeconfig --region "${{ env.AWS_REGION }}" --name "${{ env.CLUSTER_NAME }}"
+
+      - name: Phase 1 - Pre-Upgrade Assessment
+        if: inputs.phase == 'precheck'
+        run: |
+          TARGET_VERSION="${{ inputs.target_kubernetes_version }}" \
+          CLUSTER_NAME="${{ env.CLUSTER_NAME }}" \
+          AWS_REGION="${{ env.AWS_REGION }}" \
+          NAMESPACE="${{ env.K8S_NAMESPACE }}" \
+          ./scripts/stage4/pre-upgrade-check.sh
+
+      - name: Phase 2 - Upgrade Control Plane & Compatible Add-ons (One Minor Version)
+        if: inputs.phase == 'upgrade-control-plane-and-addons'
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          set -euo pipefail
+          # Precheck gate before mutating control plane
+          (cd ../.. && TARGET_VERSION="${{ inputs.target_kubernetes_version }}" ./scripts/stage4/pre-upgrade-check.sh)
+
+          # Snapshot Postgres EBS volume prior to control-plane upgrade
+          PVC_PV=$(kubectl -n "${{ env.K8S_NAMESPACE }}" get pvc postgres-pvc -o jsonpath='{.spec.volumeName}')
+          EBS_VOL=$(kubectl get pv "$PVC_PV" -o jsonpath='{.spec.csi.volumeHandle}')
+          aws ec2 create-snapshot --region "${{ env.AWS_REGION }}" --volume-id "$EBS_VOL" \
+            --description "educloud-pre-upgrade-to-${{ inputs.target_kubernetes_version }}"
+
+          terraform init
+
+          # Step 2a: Upgrade ONLY EKS control plane first
+          terraform apply -auto-approve \
+            -target=aws_eks_cluster.this \
+            -var="aws_region=${{ env.AWS_REGION }}" \
+            -var="kubernetes_version=${{ inputs.target_kubernetes_version }}"
+
+          # Step 2b: Validate control plane before add-ons
+          ../../scripts/stage4/verify-upgrade-step.sh
+
+          # Step 2c: Upgrade compatible EKS add-ons in order
+          terraform apply -auto-approve \
+            -target=aws_eks_addon.vpc_cni \
+            -target=aws_eks_addon.kube_proxy \
+            -target=aws_eks_addon.coredns \
+            -target=aws_eks_addon.eks_pod_identity_agent \
+            -var="aws_region=${{ env.AWS_REGION }}" \
+            -var="kubernetes_version=${{ inputs.target_kubernetes_version }}"
+
+          ../../scripts/stage4/verify-upgrade-step.sh
+
+      - name: Phase 3 - Controlled Worker-Node Upgrade (maxUnavailable=1) with Continuous k6
+        if: inputs.phase == 'upgrade-nodegroup'
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          set -euo pipefail
+          ALB_HOST=$(kubectl -n "${{ env.K8S_NAMESPACE }}" get ingress educloud-ingress -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+          ALB_URL="http://${ALB_HOST}"
+
+          terraform init
+
+          # Start continuous k6 HTTP availability monitor in background while nodes roll 1 at a time
+          docker run -d --name k6-upgrade-monitor \
+            -v "${{ github.workspace }}:/work" \
+            -w /work \
+            -e BASE_URL="${ALB_URL}" \
+            -e VUS=5 \
+            -e DURATION=25m \
+            -e SUMMARY_FILE=k6-upgrade-summary.json \
+            grafana/k6:0.54.0 run tests/load/k6-upgrade-monitor.js
+
+          # Roll managed node group one node at a time (node_max_unavailable=1)
+          terraform apply -auto-approve \
+            -target=aws_eks_node_group.main \
+            -var="aws_region=${{ env.AWS_REGION }}" \
+            -var="kubernetes_version=${{ inputs.target_kubernetes_version }}" \
+            -var="node_max_unavailable=1"
+
+          # Stop k6 cleanly with SIGTERM so it writes k6-upgrade-summary.json
+          docker kill -s SIGTERM k6-upgrade-monitor || true
+          docker wait k6-upgrade-monitor || true
+
+          ALB_URL="${ALB_URL}" ../../scripts/stage4/verify-upgrade-step.sh
+          EDUCLOUD_BASE_URL="${ALB_URL}" node --test ../../app/tests/e2e/acceptance.test.mjs
+
+      - name: Phase 4 - Post-Upgrade Verification & Baseline Comparison
+        if: inputs.phase == 'postcheck'
+        run: |
+          set -euo pipefail
+          ALB_HOST=$(kubectl -n "${{ env.K8S_NAMESPACE }}" get ingress educloud-ingress -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+          ALB_URL="http://${ALB_HOST}"
+
+          ALB_URL="${ALB_URL}" ./scripts/stage4/verify-upgrade-step.sh
+          EDUCLOUD_BASE_URL="${ALB_URL}" node --test app/tests/e2e/acceptance.test.mjs
+
+          docker run --rm -i \
+            -v "${{ github.workspace }}:/work" \
+            -w /work \
+            -e BASE_URL="${ALB_URL}" \
+            -e VUS=5 \
+            -e DURATION=2m \
+            grafana/k6:0.54.0 run tests/load/k6-baseline.js
+          mv k6-summary.json k6-post-upgrade-summary.json
+
+      - name: Upload Stage 4 upgrade reports & availability evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: stage4-${{ inputs.phase }}-evidence
+          path: |
+            reports/stage4-precheck/
+            k6-upgrade-summary.json
+            k6-post-upgrade-summary.json
+          retention-days: 30

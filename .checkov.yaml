@@ -1,0 +1,16 @@
+framework:
+  - terraform
+  - dockerfile
+  - kubernetes
+skip-path:
+  - .terraform
+  - node_modules
+  - k8s/base/secret.example.yaml
+# Base manifests use v1.0.0 before CD pins exact @sha256 digests via Kustomize.
+# Add documented, time-bound check exceptions below if required.
+skip-check:
+  - CKV_K8S_43
+  - CKV_DOCKER_2
+soft-fail: false
+compact: true
+quiet: true

@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: educloud
+
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - postgres-init-configmap.yaml
+  - postgres.yaml
+  - microservices.yaml
+  - gateway-and-frontend.yaml
+  - pdbs.yaml
+  - ingress.yaml

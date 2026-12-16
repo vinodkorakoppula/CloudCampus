@@ -1,0 +1,114 @@
+name: Infra Pipeline D - Post-Provision Security & EKS Validation
+
+on:
+  workflow_call:
+    inputs:
+      aws_region:
+        required: true
+        type: string
+      cluster_name:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      aws_region:
+        description: "Target AWS region"
+        required: true
+        default: "us-east-2"
+        type: string
+      cluster_name:
+        description: "EKS cluster name"
+        required: true
+        default: "educloud-eks-lab"
+        type: string
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  prowler_and_eks_validation:
+    name: Prowler AWS Posture & EKS Health Validation
+    runs-on: ubuntu-latest
+    if: vars.AWS_OIDC_ENABLED == 'true'
+    env:
+      AWS_REGION: ${{ inputs.aws_region || vars.AWS_REGION || 'us-east-2' }}
+      CLUSTER_NAME: ${{ inputs.cluster_name || vars.EKS_CLUSTER_NAME || 'educloud-eks-lab' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Authenticate via Read-Only / Assessment OIDC Role
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_PROWLER_ARN || secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Run Prowler against provisioned AWS services
+        run: |
+          mkdir -p prowler-reports
+          chmod 777 prowler-reports
+          # Prowler returns exit code 3 when FAIL findings exist; capture findings without hiding tool crashes.
+          PROWLER_EXIT=0
+          docker run --rm \
+            -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN -e AWS_DEFAULT_REGION="${{ env.AWS_REGION }}" \
+            -v "${{ github.workspace }}/prowler-reports:/home/prowler/output" \
+            toniblyx/prowler:4.5.2 \
+            aws --region "${{ env.AWS_REGION }}" \
+              --services eks ec2 vpc iam kms logs \
+              --output-formats json-asff csv html \
+              --output-directory /home/prowler/output || PROWLER_EXIT=$?
+          if [[ "$PROWLER_EXIT" -ne 0 && "$PROWLER_EXIT" -ne 3 ]]; then
+            echo "Prowler execution failed (exit=$PROWLER_EXIT)"
+            exit "$PROWLER_EXIT"
+          fi
+
+      - name: Validate EKS Control Plane, 3 Ready Nodes, Multi-AZ & Add-ons
+        run: |
+          set -euo pipefail
+          mkdir -p validation-reports
+
+          aws eks describe-cluster \
+            --region "${{ env.AWS_REGION }}" \
+            --name "${{ env.CLUSTER_NAME }}" \
+            --query 'cluster.{Name:name,Status:status,Version:version,AuthMode:accessConfig.authenticationMode,PrivateAccess:resourcesVpcConfig.endpointPrivateAccess,PublicAccess:resourcesVpcConfig.endpointPublicAccess}' \
+            --output table | tee validation-reports/eks-cluster.txt
+
+          STATUS=$(aws eks describe-cluster --region "${{ env.AWS_REGION }}" --name "${{ env.CLUSTER_NAME }}" --query 'cluster.status' --output text)
+          test "$STATUS" = "ACTIVE"
+
+          aws eks list-addons --region "${{ env.AWS_REGION }}" --cluster-name "${{ env.CLUSTER_NAME }}" --output table | tee validation-reports/eks-addons.txt
+          aws eks describe-nodegroup --region "${{ env.AWS_REGION }}" --cluster-name "${{ env.CLUSTER_NAME }}" --nodegroup-name "${{ env.CLUSTER_NAME }}-workers" --query 'nodegroup.{Status:status,Scaling:scalingConfig,Subnets:subnets,InstanceTypes:instanceTypes}' --output json | tee validation-reports/eks-nodegroup.json
+
+          aws eks update-kubeconfig --region "${{ env.AWS_REGION }}" --name "${{ env.CLUSTER_NAME }}"
+
+          kubectl get nodes -o wide --label-columns=topology.kubernetes.io/zone,node.kubernetes.io/instance-type | tee validation-reports/nodes.txt
+          READY_NODES=$(kubectl get nodes --no-headers | awk '$2 == "Ready"' | wc -l)
+          echo "Ready worker nodes: ${READY_NODES}"
+          test "$READY_NODES" -eq 3
+
+          AZ_COUNT=$(kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.labels.topology\.kubernetes\.io/zone}{"\n"}{end}' | sort -u | wc -l)
+          echo "Distinct Availability Zones: ${AZ_COUNT}"
+          test "$AZ_COUNT" -ge 2
+
+          kubectl get pods -n kube-system -o wide | tee validation-reports/kube-system-pods.txt
+          kubectl rollout status deployment/coredns -n kube-system --timeout=120s
+
+          {
+            echo "### Stage 1 Post-Provision Validation Report"
+            echo "- **Cluster**: \`${{ env.CLUSTER_NAME }}\` (\`${STATUS}\`)"
+            echo "- **Ready Nodes**: \`${READY_NODES}\` across \`${AZ_COUNT}\` Availability Zones"
+            echo "- **Prowler**: Scan complete (artifacts retained)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Prowler & EKS validation reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: infra-post-provision-reports
+          path: |
+            prowler-reports/
+            validation-reports/
+          retention-days: 14

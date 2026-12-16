@@ -1,0 +1,29 @@
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #f4f6f9; color: #1f2937; }
+.container { max-width: 1080px; margin: 0 auto; padding: 24px 16px; }
+.topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+.topbar h1 { margin: 0; color: #0f4c81; }
+.subtitle { margin: 4px 0 0; color: #4b5563; font-size: 0.9rem; }
+.user-bar { display: flex; gap: 12px; align-items: center; }
+.card { background: #fff; border-radius: 8px; padding: 20px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08); margin-bottom: 16px; }
+.auth-card { max-width: 440px; margin: 32px auto; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+.stack { display: flex; flex-direction: column; gap: 10px; }
+input, select, textarea { padding: 10px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 0.95rem; }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.tab { padding: 8px 14px; border: 1px solid #d1d5db; background: #fff; border-radius: 6px; cursor: pointer; }
+.tab.active { background: #0f4c81; color: #fff; border-color: #0f4c81; }
+.btn { padding: 8px 14px; border: none; border-radius: 6px; background: #0f4c81; color: #fff; cursor: pointer; font-weight: 500; }
+.btn:disabled { opacity: 0.6; cursor: default; }
+.btn-secondary { background: #e5e7eb; color: #111827; }
+.list-item { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #e5e7eb; }
+.actions { display: flex; gap: 8px; align-items: center; }
+.muted { color: #6b7280; margin: 4px 0; font-size: 0.9rem; }
+.badge { background: #dcfce7; color: #166534; padding: 4px 10px; border-radius: 999px; font-size: 0.85rem; font-weight: 600; }
+.badge-warn { background: #fef3c7; color: #92400e; }
+.banner { padding: 10px 14px; border-radius: 6px; margin-bottom: 14px; }
+.banner-error { background: #fee2e2; color: #991b1b; }
+.banner-ok { background: #dcfce7; color: #166534; }
+.quiz-box { border: 1px solid #e5e7eb; border-radius: 6px; padding: 12px; margin-top: 10px; }
+.question { margin-bottom: 12px; }
+.option { display: flex; gap: 8px; align-items: center; margin: 4px 0; cursor: pointer; }

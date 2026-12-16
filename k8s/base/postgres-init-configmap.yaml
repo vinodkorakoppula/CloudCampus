@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init-sql
+  namespace: educloud
+  labels:
+    app.kubernetes.io/part-of: educloud
+    app.kubernetes.io/name: postgres
+data:
+  01-create-databases.sql: |
+    CREATE DATABASE educloud_users;
+    CREATE DATABASE educloud_courses;
+    CREATE DATABASE educloud_enrollments;
+    CREATE DATABASE educloud_progress;
+    CREATE DATABASE educloud_assessments;
+    CREATE DATABASE educloud_notifications;

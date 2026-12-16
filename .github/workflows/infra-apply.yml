@@ -1,0 +1,141 @@
+name: Infra Pipeline C - Controlled Apply & Provisioning
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Terraform action (apply or destroy)"
+        required: true
+        default: "apply"
+        type: choice
+        options:
+          - apply
+          - destroy
+      aws_region:
+        description: "Target AWS region"
+        required: true
+        default: "us-east-2"
+        type: string
+      confirm_destroy:
+        description: "Required only when action=destroy: type DESTROY to confirm"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+# Never cancel an in-flight Terraform apply/destroy.
+concurrency:
+  group: educloud-infra-apply-${{ inputs.aws_region || vars.AWS_REGION || 'us-east-2' }}
+  cancel-in-progress: false
+
+env:
+  TF_WORKING_DIR: infra/terraform
+  TF_VERSION: "1.17.3"
+  AWS_REGION: ${{ inputs.aws_region || vars.AWS_REGION || 'us-east-2' }}
+
+jobs:
+  apply_or_destroy:
+    name: Terraform ${{ inputs.action }} (Protected)
+    runs-on: ubuntu-latest
+    environment:
+      name: infrastructure-apply
+    outputs:
+      cluster_name: ${{ steps.tf_outputs.outputs.cluster_name }}
+      cluster_version: ${{ steps.tf_outputs.outputs.cluster_version }}
+    defaults:
+      run:
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Guard destroy action with explicit confirmation
+        if: inputs.action == 'destroy' && inputs.confirm_destroy != 'DESTROY'
+        run: |
+          echo "::error::Destroy aborted. Re-run with confirm_destroy='DESTROY' to authorize teardown."
+          exit 1
+
+      - name: Verify S3 remote state backend is active
+        run: |
+          if ! grep -qE '^\s*backend\s+"s3"' backend.tf; then
+            echo "::error::Remote S3 backend in infra/terraform/backend.tf is not active."
+            exit 1
+          fi
+
+      - name: Authenticate to AWS via GitHub OIDC (Apply Role)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_APPLY_ARN || secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Generate & Validate Fresh Plan via OPA/Conftest (Apply only)
+        if: inputs.action == 'apply'
+        env:
+          TF_VAR_aws_region: ${{ env.AWS_REGION }}
+        run: |
+          terraform plan -no-color -out=stage1.tfplan
+          terraform show -json stage1.tfplan > tfplan.json
+          docker run --rm \
+            -v "${{ github.workspace }}:/work:ro" \
+            openpolicyagent/conftest:v0.56.0 \
+            test /work/${{ env.TF_WORKING_DIR }}/tfplan.json \
+              --policy /work/policies/terraform \
+              --namespace main \
+              --output table
+          rm -f tfplan.json
+
+      - name: Terraform Apply
+        if: inputs.action == 'apply'
+        run: |
+          terraform apply -auto-approve stage1.tfplan
+          rm -f stage1.tfplan
+
+      - name: Capture non-sensitive provisioning outputs
+        id: tf_outputs
+        if: inputs.action == 'apply'
+        run: |
+          CLUSTER_NAME=$(terraform output -raw cluster_name)
+          CLUSTER_VERSION=$(terraform output -raw cluster_version)
+          VPC_ID=$(terraform output -raw vpc_id)
+          NG_STATUS=$(terraform output -raw node_group_status)
+
+          echo "cluster_name=${CLUSTER_NAME}" >> "$GITHUB_OUTPUT"
+          echo "cluster_version=${CLUSTER_VERSION}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### EduCloud Stage 1 Provisioning Result"
+            echo "- **Commit**: \`${GITHUB_SHA}\`"
+            echo "- **Workflow Run**: \`${GITHUB_RUN_ID}\`"
+            echo "- **AWS Region**: \`${{ env.AWS_REGION }}\`"
+            echo "- **VPC ID**: \`${VPC_ID}\`"
+            echo "- **EKS Cluster**: \`${CLUSTER_NAME}\` (v\`${CLUSTER_VERSION}\`)"
+            echo "- **Node Group Status**: \`${NG_STATUS}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Terraform Destroy
+        if: inputs.action == 'destroy'
+        env:
+          TF_VAR_aws_region: ${{ env.AWS_REGION }}
+        run: terraform destroy -auto-approve
+
+  post_provision_validation:
+    name: Pipeline D - Post-Provision Prowler & EKS Validation
+    needs: apply_or_destroy
+    if: inputs.action == 'apply'
+    uses: ./.github/workflows/infra-post-provision-prowler.yml
+    with:
+      aws_region: ${{ inputs.aws_region }}
+      cluster_name: ${{ needs.apply_or_destroy.outputs.cluster_name }}
+    secrets: inherit

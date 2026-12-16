@@ -1,0 +1,6 @@
+node_modules/
+dist/
+coverage/
+.terraform/
+*.tfplan
+k6-summary.json

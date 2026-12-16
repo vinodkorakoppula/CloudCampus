@@ -1,0 +1,187 @@
+services:
+  postgres:
+    image: postgres:16.6-alpine3.20
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-educloud}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-educloud_local_dev_pw}
+      POSTGRES_DB: postgres
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-educloud} -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: services/notification-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: 3006
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: educloud_notifications
+      PGUSER: ${POSTGRES_USER:-educloud}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-educloud_local_dev_pw}
+      JWT_SECRET: ${JWT_SECRET:-educloud_local_dev_jwt_secret_change_in_prod}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  user-service:
+    build:
+      context: .
+      dockerfile: services/user-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: 3001
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: educloud_users
+      PGUSER: ${POSTGRES_USER:-educloud}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-educloud_local_dev_pw}
+      JWT_SECRET: ${JWT_SECRET:-educloud_local_dev_jwt_secret_change_in_prod}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  course-service:
+    build:
+      context: .
+      dockerfile: services/course-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: 3002
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: educloud_courses
+      PGUSER: ${POSTGRES_USER:-educloud}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-educloud_local_dev_pw}
+      JWT_SECRET: ${JWT_SECRET:-educloud_local_dev_jwt_secret_change_in_prod}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  enrollment-service:
+    build:
+      context: .
+      dockerfile: services/enrollment-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: 3003
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: educloud_enrollments
+      PGUSER: ${POSTGRES_USER:-educloud}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-educloud_local_dev_pw}
+      JWT_SECRET: ${JWT_SECRET:-educloud_local_dev_jwt_secret_change_in_prod}
+      COURSE_SERVICE_URL: http://course-service:3002
+      NOTIFICATION_SERVICE_URL: http://notification-service:3006
+      REQUEST_TIMEOUT_MS: ${REQUEST_TIMEOUT_MS:-5000}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      course-service:
+        condition: service_started
+      notification-service:
+        condition: service_started
+
+  progress-service:
+    build:
+      context: .
+      dockerfile: services/progress-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: 3004
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: educloud_progress
+      PGUSER: ${POSTGRES_USER:-educloud}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-educloud_local_dev_pw}
+      JWT_SECRET: ${JWT_SECRET:-educloud_local_dev_jwt_secret_change_in_prod}
+      COURSE_SERVICE_URL: http://course-service:3002
+      ENROLLMENT_SERVICE_URL: http://enrollment-service:3003
+      NOTIFICATION_SERVICE_URL: http://notification-service:3006
+      REQUEST_TIMEOUT_MS: ${REQUEST_TIMEOUT_MS:-5000}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      course-service:
+        condition: service_started
+      enrollment-service:
+        condition: service_started
+
+  assessment-service:
+    build:
+      context: .
+      dockerfile: services/assessment-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: 3005
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: educloud_assessments
+      PGUSER: ${POSTGRES_USER:-educloud}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-educloud_local_dev_pw}
+      JWT_SECRET: ${JWT_SECRET:-educloud_local_dev_jwt_secret_change_in_prod}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
+      NOTIFICATION_SERVICE_URL: http://notification-service:3006
+      REQUEST_TIMEOUT_MS: ${REQUEST_TIMEOUT_MS:-5000}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      notification-service:
+        condition: service_started
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: services/api-gateway/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${GATEWAY_PORT:-3000}:3000"
+    environment:
+      PORT: 3000
+      USER_SERVICE_URL: http://user-service:3001
+      COURSE_SERVICE_URL: http://course-service:3002
+      ENROLLMENT_SERVICE_URL: http://enrollment-service:3003
+      PROGRESS_SERVICE_URL: http://progress-service:3004
+      ASSESSMENT_SERVICE_URL: http://assessment-service:3005
+      NOTIFICATION_SERVICE_URL: http://notification-service:3006
+      REQUEST_TIMEOUT_MS: ${REQUEST_TIMEOUT_MS:-5000}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      - user-service
+      - course-service
+      - enrollment-service
+      - progress-service
+      - assessment-service
+      - notification-service
+
+  frontend:
+    build:
+      context: .
+      dockerfile: services/frontend/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-8080}:8080"
+    environment:
+      API_GATEWAY_HOST: api-gateway
+      API_GATEWAY_PORT: 3000
+    depends_on:
+      - api-gateway
+
+volumes:
+  postgres_data:

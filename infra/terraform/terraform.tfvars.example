@@ -1,0 +1,45 @@
+# Copy this file to terraform.tfvars (which is git-ignored) and adjust values
+# before running `terraform plan` / `terraform apply`. Never commit secrets here.
+
+aws_region   = "us-east-1"
+project_name = "educloud"
+environment  = "lab"
+
+cluster_name       = "educloud-eks-lab"
+kubernetes_version = "1.36"
+
+vpc_cidr             = "10.20.0.0/16"
+az_count             = 2
+public_subnet_cidrs  = ["10.20.1.0/24", "10.20.2.0/24"]
+private_subnet_cidrs = ["10.20.11.0/24", "10.20.12.0/24"]
+
+# Cost-conscious default: 1 NAT Gateway (~$32/mo) instead of 2 (~$64/mo).
+# Set to false if you want per-AZ outbound NAT high availability.
+single_nat_gateway = true
+
+# Restrict to your public IP CIDR (e.g., ["203.0.113.10/32"]) for tighter security.
+cluster_endpoint_public_access       = true
+cluster_endpoint_public_access_cidrs = ["0.0.0.0/0"]
+
+cluster_enabled_log_types     = ["api", "audit", "authenticator"]
+cloudwatch_log_retention_days = 7
+enable_secrets_encryption     = true
+
+# Worker node sizing: 3x t3.medium across 2 AZs
+node_instance_type   = "t3.medium"
+node_capacity_type   = "ON_DEMAND"
+node_disk_size_gb    = 30
+node_desired_size    = 3
+node_min_size        = 2
+node_max_size        = 4
+node_max_unavailable = 1
+
+# Optional additional IAM user/role ARNs to grant cluster-admin via EKS Access Entries
+admin_principal_arns = []
+
+# Keep false in Stage 1; enable in Stage 3 when deploying PostgreSQL PVCs
+enable_ebs_csi_driver = false
+
+additional_tags = {
+  Owner = "platform-lab"
+}

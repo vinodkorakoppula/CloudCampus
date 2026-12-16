@@ -1,0 +1,14 @@
+{
+  "name": "educloud-enrollment-service",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.js",
+    "test:coverage": "node --test --experimental-test-coverage test/*.test.js"
+  },
+  "dependencies": {
+    "@educloud/common": "file:../../packages/common"
+  }
+}

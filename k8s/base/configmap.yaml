@@ -1,0 +1,29 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: educloud-config
+  namespace: educloud
+  labels:
+    app.kubernetes.io/part-of: educloud
+data:
+  NODE_ENV: "production"
+  LOG_LEVEL: "info"
+  REQUEST_TIMEOUT_MS: "5000"
+  SHUTDOWN_TIMEOUT_MS: "10000"
+  SEED_DEMO_DATA: "true"
+
+  # PostgreSQL connection defaults (PGDATABASE is set per-microservice)
+  PGHOST: "postgres"
+  PGPORT: "5432"
+
+  # Internal Kubernetes Service DNS endpoints
+  USER_SERVICE_URL: "http://user-service:3001"
+  COURSE_SERVICE_URL: "http://course-service:3002"
+  ENROLLMENT_SERVICE_URL: "http://enrollment-service:3003"
+  PROGRESS_SERVICE_URL: "http://progress-service:3004"
+  ASSESSMENT_SERVICE_URL: "http://assessment-service:3005"
+  NOTIFICATION_SERVICE_URL: "http://notification-service:3006"
+
+  # Frontend Nginx upstream target
+  API_GATEWAY_HOST: "api-gateway"
+  API_GATEWAY_PORT: "3000"

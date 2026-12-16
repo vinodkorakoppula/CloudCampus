@@ -1,0 +1,232 @@
+name: Infra Pipeline A - PR Validation & Governance
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "infra/terraform/**"
+      - "policies/terraform/**"
+      - ".tflint.hcl"
+      - ".checkov.yaml"
+      - ".gitleaks.toml"
+      - ".github/workflows/infra-*.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: educloud-infra-pr-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TF_WORKING_DIR: infra/terraform
+  TF_VERSION: "1.17.3"
+
+jobs:
+  checkout_meta:
+    name: Job 1 - Checkout & Metadata
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Record metadata
+        run: |
+          {
+            echo "### EduCloud Infrastructure PR Validation"
+            echo "- **Commit**: \`${GITHUB_SHA}\`"
+            echo "- **Branch/Ref**: \`${GITHUB_REF_NAME}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  terraform_validate:
+    name: Jobs 2-4 - Terraform Fmt, Init & Validate
+    needs: checkout_meta
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ env.TF_WORKING_DIR }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive
+
+      - name: Initialize Terraform (backend disabled)
+        run: terraform init -backend=false
+
+      - name: Validate configuration
+        run: terraform validate
+
+  tflint:
+    name: Job 5 - TFLint (AWS Ruleset)
+    needs: checkout_meta
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup TFLint
+        uses: terraform-linters/setup-tflint@90f302c255ef959cbfb4bd10581afecdb7ece3e6 # v4
+        with:
+          tflint_version: "v0.54.0"
+
+      - name: Initialize TFLint plugins
+        run: tflint --init --config="${{ github.workspace }}/.tflint.hcl"
+
+      - name: Run TFLint
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          mkdir -p ../../reports
+          tflint --config="${{ github.workspace }}/.tflint.hcl" --format compact
+          tflint --config="${{ github.workspace }}/.tflint.hcl" --format json > ../../reports/tflint.json || true
+
+      - name: Upload TFLint report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: infra-tflint-report
+          path: reports/tflint.json
+          retention-days: 14
+
+  secret_scan_gitleaks:
+    name: Job 6 - Gitleaks Secret Scan
+    needs: checkout_meta
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        run: |
+          mkdir -p reports
+          docker run --rm \
+            -v "${{ github.workspace }}:/repo" \
+            zricethezav/gitleaks:v8.21.2 \
+            detect --source /repo --config /repo/.gitleaks.toml \
+            --report-format json --report-path /repo/reports/gitleaks.json \
+            --verbose
+
+      - name: Upload Gitleaks report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: infra-gitleaks-report
+          path: reports/gitleaks.json
+          retention-days: 14
+
+  iac_checkov:
+    name: Job 7 - Checkov IaC Scan
+    needs: checkout_meta
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Run Checkov on Terraform files
+        run: |
+          mkdir -p reports
+          docker run --rm \
+            -v "${{ github.workspace }}:/work" \
+            bridgecrewio/checkov:3.2.330 \
+            --config-file /work/.checkov.yaml \
+            --framework terraform \
+            -d /work/infra/terraform \
+            --output cli --output json \
+            --output-file-path /work/reports
+
+      - name: Upload Checkov report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: infra-checkov-report
+          path: reports/
+          retention-days: 14
+
+  policy_conftest_source:
+    name: Job 8 - OPA / Conftest (Source HCL2 Policy)
+    needs: terraform_validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Evaluate Rego policies against HCL2 source
+        run: |
+          mkdir -p reports
+          docker run --rm \
+            -v "${{ github.workspace }}:/work:ro" \
+            openpolicyagent/conftest:v0.56.0 \
+            test /work/infra/terraform \
+              --policy /work/policies/terraform \
+              --namespace terraform_source \
+              --output table | tee reports/conftest-source.txt
+
+      - name: Upload Conftest source report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: infra-conftest-source-report
+          path: reports/conftest-source.txt
+          retention-days: 14
+
+  infracost_estimate:
+    name: Job 9 - Infracost Cost Estimate
+    needs: terraform_validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Infracost (optional when INFRACOST_API_KEY is configured)
+        if: vars.INFRACOST_ENABLED == 'true'
+        uses: infracost/actions@e6a81841e9660a313ac6553cbd0a3705084d6426 # v1
+        with:
+          api-key: ${{ secrets.INFRACOST_API_KEY }}
+
+      - name: Generate Infracost breakdown
+        if: vars.INFRACOST_ENABLED == 'true'
+        run: |
+          mkdir -p reports
+          infracost breakdown \
+            --path "${{ env.TF_WORKING_DIR }}" \
+            --terraform-var-file "${{ env.TF_WORKING_DIR }}/terraform.tfvars.example" \
+            --format table \
+            --out-file reports/infracost.txt
+          infracost breakdown \
+            --path "${{ env.TF_WORKING_DIR }}" \
+            --terraform-var-file "${{ env.TF_WORKING_DIR }}/terraform.tfvars.example" \
+            --format json \
+            --out-file reports/infracost.json
+
+          {
+            echo "### Infracost Estimate (Stage 1 Baseline)"
+            echo '```text'
+            cat reports/infracost.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Post Infracost PR comment
+        if: vars.INFRACOST_ENABLED == 'true' && github.event_name == 'pull_request'
+        run: |
+          infracost comment github \
+            --path reports/infracost.json \
+            --repo "${{ github.repository }}" \
+            --pull-request "${{ github.event.pull_request.number }}" \
+            --github-token "${{ secrets.GITHUB_TOKEN }}" \
+            --behavior update
+
+      - name: Skip notice when Infracost token is not configured
+        if: vars.INFRACOST_ENABLED != 'true'
+        run: |
+          echo "Infracost integration skipped (set variable INFRACOST_ENABLED=true and secret INFRACOST_API_KEY to enable automated PR cost comments)." >> "$GITHUB_STEP_SUMMARY"

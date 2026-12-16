@@ -1,0 +1,108 @@
+name: Infra Pipeline B - Terraform Plan & Policy Review
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "infra/terraform/**"
+      - "policies/terraform/**"
+  workflow_dispatch:
+    inputs:
+      aws_region:
+        description: "Target AWS region"
+        required: true
+        default: "us-east-2"
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: educloud-infra-plan-${{ inputs.aws_region || vars.AWS_REGION || 'us-east-2' }}
+  cancel-in-progress: false
+
+env:
+  TF_WORKING_DIR: infra/terraform
+  TF_VERSION: "1.17.3"
+  AWS_REGION: ${{ inputs.aws_region || vars.AWS_REGION || 'us-east-2' }}
+
+jobs:
+  terraform_plan:
+    name: Terraform Plan & OPA Policy Check
+    runs-on: ubuntu-latest
+    if: vars.AWS_OIDC_ENABLED == 'true'
+    environment:
+      name: infrastructure-plan
+    defaults:
+      run:
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Authenticate to AWS via GitHub OIDC (Plan Role)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_PLAN_ARN || secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Terraform Plan & Convert to Plan JSON
+        env:
+          TF_VAR_aws_region: ${{ env.AWS_REGION }}
+        run: |
+          terraform plan -no-color -out=stage1.tfplan | tee ../../plan-summary.txt
+          terraform show -json stage1.tfplan > tfplan.json
+
+      - name: Evaluate Mandatory OPA / Conftest Policies on Plan JSON
+        run: |
+          mkdir -p ../../reports
+          docker run --rm \
+            -v "${{ github.workspace }}:/work:ro" \
+            openpolicyagent/conftest:v0.56.0 \
+            test /work/${{ env.TF_WORKING_DIR }}/tfplan.json \
+              --policy /work/policies/terraform \
+              --namespace main \
+              --output table | tee ../../reports/conftest-plan.txt
+
+      - name: Run Checkov on Terraform Plan JSON
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}:/work" \
+            bridgecrewio/checkov:3.2.330 \
+            --config-file /work/.checkov.yaml \
+            --framework terraform_plan \
+            -f /work/${{ env.TF_WORKING_DIR }}/tfplan.json \
+            --output cli --output json \
+            --output-file-path /work/reports
+
+      - name: Scrub sensitive plan JSON before artifact upload
+        if: always()
+        run: rm -f tfplan.json stage1.tfplan
+
+      - name: Publish sanitized plan summary
+        if: always()
+        run: |
+          {
+            echo "### EduCloud Stage 1 Plan Summary (\`${{ env.AWS_REGION }}\`)"
+            echo '```text'
+            tail -n 45 ../../plan-summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Conftest & Checkov plan reports (no tfplan/tfstate)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: infra-plan-policy-reports
+          path: reports/
+          retention-days: 14

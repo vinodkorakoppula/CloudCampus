@@ -1,0 +1,33 @@
+# Terraform state and sensitive variable files
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+*.tfvars
+!terraform.tfvars.example
+*.tfplan
+tfplan.json
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Credentials and local secrets
+.env
+.env.*
+!.env.example
+secret.yaml
+secret.local.yaml
+*.secret.yaml
+*.pem
+*.key
+kubeconfig*
+k6-summary.json
+k6-upgrade-summary.json
+k6-post-upgrade-summary.json
+reports/
+
+# Node.js / Frontend build outputs
+node_modules/
+dist/

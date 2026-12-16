@@ -1,0 +1,10 @@
+# Grype configuration for EduCloud filesystem and container image scans.
+# Severity threshold is passed in CI (default: critical).
+# Documented exceptions must include owner, justification, expiry date, and remediation plan.
+ignore: []
+# Example exception format:
+#   - vulnerability: CVE-YYYY-NNNNN
+#     package:
+#       name: example-pkg
+#     fix-state: wont-fix
+#     # Owner: platform-security | Expires: 2027-03-01 | Justification: Not reachable in EduCloud runtime
