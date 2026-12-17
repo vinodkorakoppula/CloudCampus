@@ -61,11 +61,8 @@ cat <<'EOF' > /tmp/github-oidc-trust.json
         },
         "StringLike": {
           "token.actions.githubusercontent.com:sub": [
-            "repo:vinodkorakoppula/CloudCampus:ref:refs/heads/main",
-            "repo:vinodkorakoppula/CloudCampus:pull_request",
-            "repo:vinodkorakoppula/CloudCampus:environment:infrastructure-plan",
-            "repo:vinodkorakoppula/CloudCampus:environment:infrastructure-apply",
-            "repo:vinodkorakoppula/CloudCampus:environment:educloud-eks"
+            "repo:vinodkorakoppula@331689440/CloudCampus@1499326193:*",
+            "repo:vinodkorakoppula/CloudCampus:*"
           ]
         }
       }
@@ -155,6 +152,9 @@ cat <<'EOF' > /tmp/educloud-stage1-cicd-policy.json
         "ec2:DeleteLaunchTemplateVersions",
         "ec2:RunInstances",
         "ec2:TerminateInstances",
+        "ec2:CreateVpcEndpoint",
+        "ec2:DeleteVpcEndpoint",
+        "ec2:ModifyVpcEndpoint",
         "ec2:CreateSnapshot"
       ],
       "Resource": "*"

@@ -92,12 +92,14 @@ jobs:
       - name: Publish sanitized plan summary
         if: always()
         run: |
-          {
-            echo "### EduCloud Stage 1 Plan Summary (\`${{ env.AWS_REGION }}\`)"
-            echo '```text'
-            tail -n 45 ../../plan-summary.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ -f ../../plan-summary.txt ]]; then
+            {
+              echo "### EduCloud Stage 1 Plan Summary (\`${{ env.AWS_REGION }}\`)"
+              echo '```text'
+              tail -n 45 ../../plan-summary.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload Conftest & Checkov plan reports (no tfplan/tfstate)
         if: always()
