@@ -10,13 +10,21 @@ planned_resources[r] {
   r.change.actions[_] in {"create", "update"}
 }
 
+ebs_is_encrypted(ebs) {
+  ebs.encrypted == true
+}
+
+ebs_is_encrypted(ebs) {
+  ebs.encrypted == "true"
+}
+
 # 1. Worker node Launch Template EBS volumes must be encrypted
 deny[msg] {
   some r in planned_resources
   r.type == "aws_launch_template"
   some bdm in r.change.after.block_device_mappings
   some ebs in bdm.ebs
-  ebs.encrypted != true
+  not ebs_is_encrypted(ebs)
   msg := sprintf("SECURITY: %s must enable EBS encryption on block_device_mappings", [r.address])
 }
 

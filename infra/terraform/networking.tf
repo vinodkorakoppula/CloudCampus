@@ -128,6 +128,15 @@ resource "aws_route_table_association" "private" {
   route_table_id = aws_route_table.private[var.single_nat_gateway ? 0 : count.index].id
 }
 
+# Lock down the VPC default security group (no ingress or egress rules).
+resource "aws_default_security_group" "default" {
+  vpc_id = aws_vpc.this.id
+
+  tags = {
+    Name = "${var.cluster_name}-default-sg-restricted"
+  }
+}
+
 # Free Gateway VPC Endpoint for S3: keeps S3/ECR layer traffic off the NAT Gateway.
 resource "aws_vpc_endpoint" "s3" {
   vpc_id            = aws_vpc.this.id

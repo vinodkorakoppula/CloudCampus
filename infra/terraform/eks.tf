@@ -1,9 +1,50 @@
+data "aws_iam_policy_document" "eks_kms" {
+  count = var.enable_secrets_encryption ? 1 : 0
+
+  statement {
+    sid       = "EnableRootAccountPermissions"
+    effect    = "Allow"
+    actions   = ["kms:*"]
+    resources = ["*"]
+
+    principals {
+      type        = "AWS"
+      identifiers = ["arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root"]
+    }
+  }
+
+  statement {
+    sid    = "AllowCloudWatchLogsEncryption"
+    effect = "Allow"
+    actions = [
+      "kms:Encrypt*",
+      "kms:Decrypt*",
+      "kms:ReEncrypt*",
+      "kms:GenerateDataKey*",
+      "kms:Describe*",
+    ]
+    resources = ["*"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["logs.${var.aws_region}.amazonaws.com"]
+    }
+
+    condition {
+      test     = "ArnLike"
+      variable = "kms:EncryptionContext:aws:logs:arn"
+      values   = ["arn:${data.aws_partition.current.partition}:logs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/eks/${var.cluster_name}/cluster"]
+    }
+  }
+}
+
 resource "aws_kms_key" "eks_secrets" {
   count = var.enable_secrets_encryption ? 1 : 0
 
-  description             = "KMS key for envelope encryption of Kubernetes Secrets in ${var.cluster_name}"
+  description             = "KMS key for envelope encryption of Kubernetes Secrets and EKS logs in ${var.cluster_name}"
   deletion_window_in_days = 7
   enable_key_rotation     = true
+  policy                  = data.aws_iam_policy_document.eks_kms[0].json
 
   tags = {
     Name = "${var.cluster_name}-secrets-kms"
@@ -20,6 +61,7 @@ resource "aws_kms_alias" "eks_secrets" {
 resource "aws_cloudwatch_log_group" "eks_cluster" {
   name              = "/aws/eks/${var.cluster_name}/cluster"
   retention_in_days = var.cloudwatch_log_retention_days
+  kms_key_id        = var.enable_secrets_encryption ? aws_kms_key.eks_secrets[0].arn : null
 
   tags = {
     Name = "${var.cluster_name}-control-plane-logs"

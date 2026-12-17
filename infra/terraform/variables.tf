@@ -96,9 +96,9 @@ variable "cluster_endpoint_public_access_cidrs" {
 }
 
 variable "cluster_enabled_log_types" {
-  description = "EKS control plane log types to send to CloudWatch Logs. Leave minimal for lab cost control or enable audit/api/authenticator as needed."
+  description = "EKS control plane log types to send to CloudWatch Logs."
   type        = list(string)
-  default     = ["api", "audit", "authenticator"]
+  default     = ["api", "audit", "authenticator", "controllerManager", "scheduler"]
 }
 
 variable "cloudwatch_log_retention_days" {

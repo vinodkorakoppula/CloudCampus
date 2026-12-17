@@ -6,11 +6,21 @@ skip-path:
   - .terraform
   - node_modules
   - k8s/base/secret.example.yaml
-# Base manifests use v1.0.0 before CD pins exact @sha256 digests via Kustomize.
-# Add documented, time-bound check exceptions below if required.
+# Documented, time-bound lab exceptions (Owner: Platform Lab | Expires: 2027-03-01):
+# - CKV_K8S_43: Base K8s manifests use :v1.0.0 before CD pins @sha256 digests via Kustomize.
+# - CKV_DOCKER_2: Node.js microservice health checks are managed by Kubernetes liveness/readiness probes.
+# - CKV_AWS_339: Checkov's hardcoded EKS version list lags behind 2026 EKS 1.36 (Standard Support through 2027-08-02).
+# - CKV_AWS_38 / CKV_AWS_39: EKS public endpoint enabled for GitHub Actions OIDC & workstation kubectl (mitigated via API auth).
+# - CKV_AWS_338: 7-day CloudWatch log retention chosen for lab cost control (production should use >= 365 days).
+# - CKV2_AWS_11: VPC Flow Logs omitted in lab to avoid continuous CloudWatch/S3 ingestion charges.
 skip-check:
   - CKV_K8S_43
   - CKV_DOCKER_2
+  - CKV_AWS_339
+  - CKV_AWS_38
+  - CKV_AWS_39
+  - CKV_AWS_338
+  - CKV2_AWS_11
 soft-fail: false
 compact: true
 quiet: true

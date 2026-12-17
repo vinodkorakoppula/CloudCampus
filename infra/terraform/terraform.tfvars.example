@@ -21,7 +21,7 @@ single_nat_gateway = true
 cluster_endpoint_public_access       = true
 cluster_endpoint_public_access_cidrs = ["0.0.0.0/0"]
 
-cluster_enabled_log_types     = ["api", "audit", "authenticator"]
+cluster_enabled_log_types     = ["api", "audit", "authenticator", "controllerManager", "scheduler"]
 cloudwatch_log_retention_days = 7
 enable_secrets_encryption     = true
 
