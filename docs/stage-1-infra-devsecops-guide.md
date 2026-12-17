@@ -16,7 +16,7 @@ flowchart TD
 | **Terraform (`1.17.3`)** | A, B, C | `fmt -check`, `init`, `validate`, `plan`, `apply` | AWS OIDC (B & C) |
 | **TFLint (`v0.54.0`)** | A | `.tflint.hcl` Terraform + AWS provider rules | No |
 | **Gitleaks (`v8.21.2`)** | A | `.gitleaks.toml` across working tree & git history | No |
-| **Checkov (`3.2.330`)** | A, B | `.checkov.yaml` against HCL2 source (A) and `tfplan.json` (B) | No |
+| **Checkov (`3.4.15`)** | A, B | `.checkov.yaml` against HCL2 source (A) and `tfplan.json` (B) | No |
 | **OPA / Conftest (`v0.56.0`)** | A, B, C | `source_checks.rego` on HCL2 (A); `security.rego`, `networking.rego`, `tagging.rego` on `tfplan.json` (B & C) | No |
 | **Infracost** | A | Cost breakdown & PR comment (`INFRACOST_ENABLED=true`) | Optional free token from `app.infracost.io` |
 | **Prowler (`4.5.2`)** | D | Live AWS posture (`eks`, `ec2`, `vpc`, `iam`, `kms`, `logs`) | AWS Read-Only OIDC |

@@ -135,7 +135,7 @@ jobs:
           mkdir -p reports
           docker run --rm \
             -v "${{ github.workspace }}:/work" \
-            bridgecrewio/checkov:3.2.330 \
+            bridgecrew/checkov:3.4.15 \
             --config-file /work/.checkov.yaml \
             --framework terraform \
             -d /work/infra/terraform \

@@ -78,7 +78,7 @@ jobs:
         run: |
           docker run --rm \
             -v "${{ github.workspace }}:/work" \
-            bridgecrewio/checkov:3.2.330 \
+            bridgecrew/checkov:3.4.15 \
             --config-file /work/.checkov.yaml \
             --framework terraform_plan \
             -f /work/${{ env.TF_WORKING_DIR }}/tfplan.json \
