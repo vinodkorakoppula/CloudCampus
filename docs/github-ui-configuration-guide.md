@@ -60,6 +60,8 @@ This guide gives exact **GitHub web UI** steps to configure Actions permissions,
 | `AWS_REGION` | `us-east-2` | AWS region (`us-east-2` avoids `us-east-1` EIP quota limit) |
 | `K8S_NAMESPACE` | `educloud` | Target Kubernetes namespace |
 | `AWS_OIDC_ENABLED` | `true` *(keep `false` until AWS OIDC role exists)* | Gates Terraform `plan` and Stage 14 EKS deployment |
+| `ADMIN_PRINCIPAL_ARNS` | `["arn:aws:iam::165772574557:user/git-user"]` | Grants local IAM user `kubectl` admin via EKS Access Entries |
+| `ENABLE_EBS_CSI_DRIVER` | `true` *(or `false` for Stage 1-only)* | Enables `aws-ebs-csi-driver` add-on required by Stage 3 PostgreSQL PVC |
 | `GRYPE_SEVERITY_CUTOFF` | `critical` *(change to `high` to tighten gate)* | Vulnerability threshold for Grype filesystem & image scans |
 | `ENABLE_ATTESTATIONS` | `false` *(set `true` on public/Team/Enterprise repos)* | Controls `actions/attest-build-provenance` in Stage 12 |
 | `INFRACOST_ENABLED` | `false` *(set `true` after adding `INFRACOST_API_KEY` secret)* | Enables Stage 1 Pipeline A Infracost PR comments |

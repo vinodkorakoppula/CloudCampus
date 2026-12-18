@@ -84,6 +84,8 @@ jobs:
         if: inputs.action == 'apply'
         env:
           TF_VAR_aws_region: ${{ env.AWS_REGION }}
+          TF_VAR_admin_principal_arns: ${{ vars.ADMIN_PRINCIPAL_ARNS || '[]' }}
+          TF_VAR_enable_ebs_csi_driver: ${{ vars.ENABLE_EBS_CSI_DRIVER || 'false' }}
         run: |
           terraform plan -no-color -out=stage1.tfplan
           terraform show -json stage1.tfplan > tfplan.json
@@ -128,6 +130,8 @@ jobs:
         if: inputs.action == 'destroy'
         env:
           TF_VAR_aws_region: ${{ env.AWS_REGION }}
+          TF_VAR_admin_principal_arns: ${{ vars.ADMIN_PRINCIPAL_ARNS || '[]' }}
+          TF_VAR_enable_ebs_csi_driver: ${{ vars.ENABLE_EBS_CSI_DRIVER || 'false' }}
         run: terraform destroy -auto-approve
 
   post_provision_validation:

@@ -128,6 +128,8 @@ cat <<'EOF' > /tmp/educloud-stage1-cicd-policy.json
         "ec2:AttachInternetGateway",
         "ec2:DetachInternetGateway",
         "ec2:AllocateAddress",
+        "ec2:AssociateAddress",
+        "ec2:DisassociateAddress",
         "ec2:ReleaseAddress",
         "ec2:CreateNatGateway",
         "ec2:DeleteNatGateway",
