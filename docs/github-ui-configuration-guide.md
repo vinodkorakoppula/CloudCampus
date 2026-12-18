@@ -1,10 +1,10 @@
 # GitHub UI Configuration Guide (EduCloud CI/CD & Security Tools)
 
-This guide gives exact **GitHub web UI** steps to configure Actions permissions, Docker Hub credentials, AWS OIDC variables, optional Infracost cost estimation, protected environments, and branch rulesets for:
+This guide gives exact **GitHub web UI** steps to configure Actions permissions, AWS OIDC credentials (for Terraform, Amazon ECR, and EKS), optional Infracost cost estimation, protected environments, and branch rulesets for:
 - [.github/workflows/infra-pr-validation.yml](file:///vagrant/EduCloud/.github/workflows/infra-pr-validation.yml), [infra-plan.yml](file:///vagrant/EduCloud/.github/workflows/infra-plan.yml), [infra-apply.yml](file:///vagrant/EduCloud/.github/workflows/infra-apply.yml), [infra-post-provision-prowler.yml](file:///vagrant/EduCloud/.github/workflows/infra-post-provision-prowler.yml) (Stage 1 Infrastructure DevSecOps)
 - [.github/workflows/educloud-devsecops-pipeline.yml](file:///vagrant/EduCloud/.github/workflows/educloud-devsecops-pipeline.yml) (Stages 2–3 App DevSecOps CI/CD)
 
-> **How tools are "installed" in GitHub:** TFLint, Checkov, OPA/Conftest, Gitleaks, Prowler, Semgrep CE, OSV-Scanner, Grype, Syft, and OWASP ZAP are installed/executed **automatically inside the GitHub Actions workflows**—you do **not** install them manually on your VM or add Marketplace apps. The only external UI/token tools you configure are **Docker Hub**, **AWS OIDC**, and (optionally) **Infracost** (`app.infracost.io`).
+> **How tools are "installed" in GitHub:** TFLint, Checkov, OPA/Conftest, Gitleaks, Prowler, Semgrep CE, OSV-Scanner, Grype, Syft, and OWASP ZAP are installed/executed **automatically inside the GitHub Actions workflows**—you do **not** install them manually on your VM or add Marketplace apps. With **Amazon ECR** replacing Docker Hub, the only external auth you configure is **AWS OIDC** (and optionally **Infracost** at `app.infracost.io`).
 
 ---
 
@@ -19,15 +19,9 @@ This guide gives exact **GitHub web UI** steps to configure Actions permissions,
 
 ---
 
-## Step 2 — Create a Docker Hub Access Token (Docker Hub UI)
+## Step 2 — Verify Amazon ECR Repositories (Terraform)
 
-1. Sign in to [hub.docker.com](https://hub.docker.com).
-2. Click your profile icon (top-right) → **Account Settings → Personal access tokens** (or **Security**).
-3. Click **Generate new token**.
-4. **Access token description**: `educloud-github-actions`
-5. **Expiration date**: Set a reasonable expiry (e.g., 30–90 days).
-6. **Access permissions**: **Read & Write** (do not grant Delete unless needed).
-7. Click **Generate** and copy the token immediately (you will paste it into GitHub Secrets in Step 3).
+All 8 Amazon ECR repositories (`educloud/frontend`, `educloud/api-gateway`, and the 6 microservices) are created automatically by [infra/terraform/ecr.tf](file:///vagrant/EduCloud/infra/terraform/ecr.tf) during **Infra Pipeline C (`apply`)** with `IMMUTABLE` tags, `scan_on_push = true`, KMS encryption, and a 10-image lifecycle policy. No Docker Hub account or token is required.
 
 ---
 
@@ -38,9 +32,7 @@ This guide gives exact **GitHub web UI** steps to configure Actions permissions,
 
 | Secret Name | Value | Used By |
 | :--- | :--- | :--- |
-| `DOCKERHUB_USERNAME` | Your Docker Hub username | Stages 12–14 (Docker Hub push/pull) |
-| `DOCKERHUB_TOKEN` | Token generated in Step 2 | Stages 12–14 (Docker Hub push/pull) |
-| `AWS_ROLE_ARN` | `arn:aws:iam::165772574557:role/educloud-github-actions-eks-role` *(or split into `AWS_ROLE_PLAN_ARN`, `AWS_ROLE_APPLY_ARN`, `AWS_ROLE_PROWLER_ARN`)* | Stage 1 Pipelines B–D + Stage 14 EKS deploy |
+| `AWS_ROLE_ARN` | `arn:aws:iam::165772574557:role/educloud-github-actions-eks-role` *(or split into `AWS_ROLE_PLAN_ARN`, `AWS_ROLE_APPLY_ARN`, `AWS_ROLE_PROWLER_ARN`)* | Stage 1 Pipelines B–D, Stage 12–13 ECR push/pull, Stage 14 EKS deploy |
 | `INFRACOST_API_KEY` *(Optional)* | Free API key from `app.infracost.io` (GitHub login → Organization Settings → API key) | Stage 1 Pipeline A cost PR comments |
 
 > **Note:** If you only want to run **Stages 1–11** (unit tests, SAST, SCA, Gitleaks, Grype, Checkov, Docker builds, Syft SBOMs) on a Pull Request, no secrets are required yet.
@@ -54,13 +46,11 @@ This guide gives exact **GitHub web UI** steps to configure Actions permissions,
 
 | Variable Name | Recommended Value | Purpose |
 | :--- | :--- | :--- |
-| `DOCKERHUB_NAMESPACE` | `<your-dockerhub-username>` | Targets `docker.io/<DOCKERHUB_NAMESPACE>/educloud-<service>` |
-| `DOCKERHUB_PRIVATE` | `false` *(or `true` if private repos)* | When `true`, Stage 14 creates `dockerhub-regcred` in EKS |
 | `EKS_CLUSTER_NAME` | `educloud-eks-lab` | Target Amazon EKS cluster name |
 | `AWS_REGION` | `us-east-2` | AWS region (`us-east-2` avoids `us-east-1` EIP quota limit) |
 | `K8S_NAMESPACE` | `educloud` | Target Kubernetes namespace |
-| `AWS_OIDC_ENABLED` | `true` *(keep `false` until AWS OIDC role exists)* | Gates Terraform `plan` and Stage 14 EKS deployment |
-| `ADMIN_PRINCIPAL_ARNS` | `["arn:aws:iam::165772574557:user/git-user"]` | Grants local IAM user `kubectl` admin via EKS Access Entries |
+| `AWS_OIDC_ENABLED` | `true` *(keep `false` until AWS OIDC role exists)* | Gates Terraform `plan`, ECR push/pull, and Stage 14 EKS deployment |
+| `ADMIN_PRINCIPAL_ARNS` | `arn:aws:iam::165772574557:user/git-user` | Grants local IAM user `kubectl` admin via EKS Access Entries |
 | `ENABLE_EBS_CSI_DRIVER` | `true` *(or `false` for Stage 1-only)* | Enables `aws-ebs-csi-driver` add-on required by Stage 3 PostgreSQL PVC |
 | `GRYPE_SEVERITY_CUTOFF` | `critical` *(change to `high` to tighten gate)* | Vulnerability threshold for Grype filesystem & image scans |
 | `ENABLE_ATTESTATIONS` | `false` *(set `true` on public/Team/Enterprise repos)* | Controls `actions/attest-build-provenance` in Stage 12 |

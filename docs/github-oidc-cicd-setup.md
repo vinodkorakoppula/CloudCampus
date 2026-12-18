@@ -155,7 +155,7 @@ cat <<'EOF' > /tmp/educloud-stage1-cicd-policy.json
         "ec2:RunInstances",
         "ec2:TerminateInstances",
         "ec2:CreateVpcEndpoint",
-        "ec2:DeleteVpcEndpoint",
+        "ec2:DeleteVpcEndpoints",
         "ec2:ModifyVpcEndpoint",
         "ec2:CreateSnapshot"
       ],
@@ -243,6 +243,37 @@ cat <<'EOF' > /tmp/educloud-stage1-cicd-policy.json
         "kms:CreateGrant"
       ],
       "Resource": "*"
+    },
+    {
+      "Sid": "AmazonECRTerraformAndCICD",
+      "Effect": "Allow",
+      "Action": [
+        "ecr:GetAuthorizationToken"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AmazonECREduCloudRepositories",
+      "Effect": "Allow",
+      "Action": [
+        "ecr:CreateRepository",
+        "ecr:DeleteRepository",
+        "ecr:DescribeRepositories",
+        "ecr:TagResource",
+        "ecr:UntagResource",
+        "ecr:ListTagsForResource",
+        "ecr:PutLifecyclePolicy",
+        "ecr:GetLifecyclePolicy",
+        "ecr:DeleteLifecyclePolicy",
+        "ecr:BatchCheckLayerAvailability",
+        "ecr:CompleteLayerUpload",
+        "ecr:InitiateLayerUpload",
+        "ecr:PutImage",
+        "ecr:UploadLayerPart",
+        "ecr:BatchGetImage",
+        "ecr:GetDownloadUrlForLayer"
+      ],
+      "Resource": "arn:aws:ecr:*:165772574557:repository/educloud/*"
     }
   ]
 }

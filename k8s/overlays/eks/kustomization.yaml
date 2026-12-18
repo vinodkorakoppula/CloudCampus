@@ -4,30 +4,29 @@ kind: Kustomization
 resources:
   - ../../base
 
-# Docker Hub image coordinates (updated dynamically by CI/CD to exact @sha256 digests).
-# For manual deployments, replace <DOCKERHUB_NAMESPACE> and the immutable tag/digest.
+# Amazon ECR image coordinates (updated dynamically by Stage 14 CD to exact @sha256 digests).
 images:
   - name: educloud/frontend
-    newName: docker.io/<DOCKERHUB_NAMESPACE>/educloud-frontend
+    newName: 165772574557.dkr.ecr.us-east-2.amazonaws.com/educloud/frontend
     newTag: v1.0.0
   - name: educloud/api-gateway
-    newName: docker.io/<DOCKERHUB_NAMESPACE>/educloud-api-gateway
+    newName: 165772574557.dkr.ecr.us-east-2.amazonaws.com/educloud/api-gateway
     newTag: v1.0.0
   - name: educloud/user-service
-    newName: docker.io/<DOCKERHUB_NAMESPACE>/educloud-user-service
+    newName: 165772574557.dkr.ecr.us-east-2.amazonaws.com/educloud/user-service
     newTag: v1.0.0
   - name: educloud/course-service
-    newName: docker.io/<DOCKERHUB_NAMESPACE>/educloud-course-service
+    newName: 165772574557.dkr.ecr.us-east-2.amazonaws.com/educloud/course-service
     newTag: v1.0.0
   - name: educloud/enrollment-service
-    newName: docker.io/<DOCKERHUB_NAMESPACE>/educloud-enrollment-service
+    newName: 165772574557.dkr.ecr.us-east-2.amazonaws.com/educloud/enrollment-service
     newTag: v1.0.0
   - name: educloud/progress-service
-    newName: docker.io/<DOCKERHUB_NAMESPACE>/educloud-progress-service
+    newName: 165772574557.dkr.ecr.us-east-2.amazonaws.com/educloud/progress-service
     newTag: v1.0.0
   - name: educloud/assessment-service
-    newName: docker.io/<DOCKERHUB_NAMESPACE>/educloud-assessment-service
+    newName: 165772574557.dkr.ecr.us-east-2.amazonaws.com/educloud/assessment-service
     newTag: v1.0.0
   - name: educloud/notification-service
-    newName: docker.io/<DOCKERHUB_NAMESPACE>/educloud-notification-service
+    newName: 165772574557.dkr.ecr.us-east-2.amazonaws.com/educloud/notification-service
     newTag: v1.0.0

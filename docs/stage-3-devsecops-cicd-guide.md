@@ -14,7 +14,7 @@
 | 9 | Vite + clean package staging | Build frontend `dist/` & clean backend artifacts | Yes | No | — |
 | 10 | Docker Buildx / BuildKit | Multi-stage non-root builds for all 8 images | Yes | No | — |
 | 11 | **Syft** + **Grype** + **OSV-Scanner** | Per-image SPDX SBOM + image CVE gate before push | Yes | No | — |
-| 12 | **Docker Hub** + `attest-build-provenance` | Immutable tag & `@sha256` digest publishing | Push via CLI | `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` | — |
+| 12 | **Amazon ECR (OIDC)** + `attest-build-provenance` | Immutable tag & `@sha256` digest publishing | Push via OIDC | `AWS_ROLE_ARN` (OIDC) | — |
 | 13 | **OWASP ZAP Baseline** | Isolated DAST against running test stack | Yes | No | — |
 | 14 | **AWS OIDC** + `kubectl` + `k6` | Reviewer-gated EKS deploy + E2E + HTTP baseline | Yes | `AWS_ROLE_ARN` + EKS Access Entry | — |
 
@@ -48,21 +48,19 @@ flowchart TD
 
 ### 3.1 Secrets
 - **Repository Secrets**:
-  - `DOCKERHUB_USERNAME` — dedicated Docker Hub account or bot username
-  - `DOCKERHUB_TOKEN` — narrowly scoped Docker Hub Personal Access Token (Read & Write for `educloud-*` repos only)
-  - `AWS_ROLE_ARN` — GitHub OIDC IAM role ARN (see Section 4)
+  - `AWS_ROLE_ARN` — GitHub OIDC IAM role ARN (used by Stage 12 ECR push, Stage 13 DAST ECR pull, and Stage 14 EKS deploy)
 - **Environment Secrets (`educloud-eks` Environment)**:
   - `EDUCLOUD_PGUSER` (e.g., `educloud`)
   - `EDUCLOUD_PGPASSWORD` (strong database password)
   - `EDUCLOUD_JWT_SECRET` (random 64-char hex secret)
 
 ### 3.2 Repository Variables (`Settings → Secrets and variables → Actions → Variables`)
-- `DOCKERHUB_NAMESPACE`: your Docker Hub username or organization (e.g., `myorg`)
-- `DOCKERHUB_PRIVATE`: `false` (set `true` if your Docker Hub repos are private so Stage 14 creates `dockerhub-regcred`)
 - `EKS_CLUSTER_NAME`: `educloud-eks-lab`
 - `AWS_REGION`: `us-east-2`
 - `K8S_NAMESPACE`: `educloud`
 - `AWS_OIDC_ENABLED`: `true`
+- `ADMIN_PRINCIPAL_ARNS`: `arn:aws:iam::165772574557:user/git-user`
+- `ENABLE_EBS_CSI_DRIVER`: `true`
 - `GRYPE_SEVERITY_CUTOFF`: `critical` (set `high` to tighten gate)
 - `ENABLE_ATTESTATIONS`: `false` (set `true` if repository is public or plan supports GitHub Artifact Attestations)
 
@@ -85,13 +83,13 @@ flowchart TD
 
 ---
 
-## 4. Docker Hub Naming, Tagging & AWS OIDC EKS Access
+## 4. Amazon ECR Naming, Tagging & AWS OIDC EKS Access
 
-### Docker Hub Strategy
-- **Image naming**: `docker.io/<DOCKERHUB_NAMESPACE>/educloud-<service>` for `frontend`, `api-gateway`, `user-service`, `course-service`, `enrollment-service`, `progress-service`, `assessment-service`, and `notification-service`.
+### Amazon ECR Strategy
+- **Image naming**: `<ACCOUNT_ID>.dkr.ecr.<REGION>.amazonaws.com/educloud/<service>` for `frontend`, `api-gateway`, `user-service`, `course-service`, `enrollment-service`, `progress-service`, `assessment-service`, and `notification-service` (provisioned by `infra/terraform/ecr.tf`).
 - **Immutable tags**: Every CI build tags with `sha-<12_char_commit>` (plus semver tag `v*.*.*` on tag pushes). Never rely on `:latest`.
 - **Digest promotion**: Stage 14 writes `digest: sha256:...` into `k8s/overlays/eks/kustomization.yaml`, guaranteeing EKS pulls the exact bytes scanned by Grype and tested by OWASP ZAP.
-- **Rate limits & private repos**: Public Docker Hub repos pull cleanly on 3 nodes, though shared NAT Gateway IPs are subject to Docker Hub's unauthenticated pull limits. For higher pull reliability or private repos, set `DOCKERHUB_PRIVATE=true` so Stage 14 provisions `dockerhub-regcred` automatically.
+- **Node pull auth**: EKS worker nodes pull from private ECR repositories natively via `AmazonEC2ContainerRegistryReadOnly` (no Kubernetes `imagePullSecrets` required).
 
 ### Granting the GitHub OIDC Role Access to EKS
 Because Stage 1 EKS uses `authentication_mode = "API"`, add the GitHub OIDC role ARN to `admin_principal_arns` in `/vagrant/EduCloud/infra/terraform/terraform.tfvars` (or create an EKS Access Entry):

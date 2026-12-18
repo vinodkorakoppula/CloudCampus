@@ -103,3 +103,13 @@ output "configure_kubectl_command" {
   description = "AWS CLI command to configure kubectl for this EKS cluster."
   value       = "aws eks update-kubeconfig --region ${var.aws_region} --name ${aws_eks_cluster.this.name}"
 }
+
+output "ecr_registry" {
+  description = "Amazon ECR registry hostname for EduCloud container images."
+  value       = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${var.aws_region}.amazonaws.com"
+}
+
+output "ecr_repository_urls" {
+  description = "Map of EduCloud service names to Amazon ECR repository URLs."
+  value       = { for k, repo in aws_ecr_repository.educloud : k => repo.repository_url }
+}

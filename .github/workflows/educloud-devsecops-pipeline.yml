@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_images:
-        description: "Publish scanned images to Docker Hub (main/dispatch)"
+        description: "Publish scanned images to Amazon ECR (main/dispatch)"
         type: boolean
         default: true
       deploy_to_eks:
@@ -30,7 +30,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  DOCKERHUB_NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE || 'educloud' }}
+  ECR_PREFIX: educloud
   EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'educloud-eks-lab' }}
   AWS_REGION: ${{ vars.AWS_REGION || 'us-east-2' }}
   K8S_NAMESPACE: ${{ vars.K8S_NAMESPACE || 'educloud' }}
@@ -382,14 +382,14 @@ jobs:
           load: true
           push: false
           tags: |
-            ${{ env.DOCKERHUB_NAMESPACE }}/educloud-${{ matrix.service }}:${{ needs.checkout_meta.outputs.image_tag }}
+            ${{ env.ECR_PREFIX }}/${{ matrix.service }}:${{ needs.checkout_meta.outputs.image_tag }}
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
 
       - name: Generate Syft SBOM (SPDX JSON)
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
         with:
-          image: ${{ env.DOCKERHUB_NAMESPACE }}/educloud-${{ matrix.service }}:${{ needs.checkout_meta.outputs.image_tag }}
+          image: ${{ env.ECR_PREFIX }}/${{ matrix.service }}:${{ needs.checkout_meta.outputs.image_tag }}
           format: spdx-json
           output-file: sbom-${{ matrix.service }}.spdx.json
 
@@ -404,7 +404,7 @@ jobs:
       - name: Scan built image with Grype
         uses: anchore/scan-action@869c549e657a088dc0441b08ce4fc0ecdac2bb65 # v5
         with:
-          image: ${{ env.DOCKERHUB_NAMESPACE }}/educloud-${{ matrix.service }}:${{ needs.checkout_meta.outputs.image_tag }}
+          image: ${{ env.ECR_PREFIX }}/${{ matrix.service }}:${{ needs.checkout_meta.outputs.image_tag }}
           fail-build: "true"
           severity-cutoff: ${{ env.GRYPE_SEVERITY_CUTOFF }}
           output-format: json
@@ -421,12 +421,12 @@ jobs:
           retention-days: 14
 
   # ============================================================================
-  # STAGE 12: Publish Approved Images to Docker Hub & Record Immutable Digests
+  # STAGE 12: Publish Approved Images to Amazon ECR & Record Immutable Digests
   # ============================================================================
-  publish_dockerhub:
-    name: Stage 12 - Publish to Docker Hub
+  publish_ecr:
+    name: Stage 12 - Publish to Amazon ECR
     needs: [checkout_meta, build_and_scan_images]
-    if: needs.checkout_meta.outputs.should_publish == 'true'
+    if: needs.checkout_meta.outputs.should_publish == 'true' && vars.AWS_OIDC_ENABLED == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -439,22 +439,27 @@ jobs:
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
-      - name: Log in to Docker Hub
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+      - name: Configure AWS credentials via GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
 
-      - name: Push all 8 approved images and capture digests
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2
+
+      - name: Push all 8 approved images to ECR and capture digests
         id: push
         run: |
           set -euo pipefail
+          ECR_REGISTRY="${{ steps.login-ecr.outputs.registry }}"
           IMAGE_TAG="${{ needs.checkout_meta.outputs.image_tag }}"
           RELEASE_TAG="${{ needs.checkout_meta.outputs.release_tag }}"
           echo "{}" > digests.json
 
           for svc in frontend api-gateway user-service course-service enrollment-service progress-service assessment-service notification-service; do
-            REPO="docker.io/${{ env.DOCKERHUB_NAMESPACE }}/educloud-${svc}"
+            REPO="${ECR_REGISTRY}/${{ env.ECR_PREFIX }}/${svc}"
             TAGS=("${REPO}:${IMAGE_TAG}")
             if [[ -n "$RELEASE_TAG" ]]; then
               TAGS+=("${REPO}:${RELEASE_TAG}")
@@ -499,8 +504,11 @@ jobs:
   # ============================================================================
   dast_isolated_test:
     name: Stage 13 - Isolated DAST (OWASP ZAP Baseline)
-    needs: [checkout_meta, publish_dockerhub]
+    needs: [checkout_meta, publish_ecr]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -510,12 +518,14 @@ jobs:
         with:
           name: published-image-digests
 
-      - name: Log in to Docker Hub (for private repo pull if enabled)
-        if: vars.DOCKERHUB_PRIVATE == 'true'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+      - name: Configure AWS credentials via GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2
 
       - name: Boot isolated test deployment with exact @sha256 digests
         run: |
@@ -620,7 +630,7 @@ jobs:
             --name "${{ env.EKS_CLUSTER_NAME }}"
           kubectl get nodes -o wide
 
-      - name: Configure namespace, runtime secrets, and optional Docker Hub pull secret
+      - name: Configure namespace and runtime secrets
         env:
           PGUSER: ${{ secrets.EDUCLOUD_PGUSER }}
           PGPASSWORD: ${{ secrets.EDUCLOUD_PGPASSWORD }}
@@ -639,16 +649,6 @@ jobs:
             --from-literal=PGPASSWORD="${PGPASSWORD}" \
             --from-literal=JWT_SECRET="${JWT_SECRET}" \
             --dry-run=client -o yaml | kubectl apply -f -
-
-          if [[ "${{ vars.DOCKERHUB_PRIVATE }}" == "true" ]]; then
-            kubectl -n "${{ env.K8S_NAMESPACE }}" create secret docker-registry dockerhub-regcred \
-              --docker-server=https://index.docker.io/v1/ \
-              --docker-username="${{ secrets.DOCKERHUB_USERNAME }}" \
-              --docker-password="${{ secrets.DOCKERHUB_TOKEN }}" \
-              --dry-run=client -o yaml | kubectl apply -f -
-            kubectl -n "${{ env.K8S_NAMESPACE }}" patch serviceaccount default \
-              -p '{"imagePullSecrets":[{"name":"dockerhub-regcred"}]}'
-          fi
 
       - name: Pin exact @sha256 image digests in Kustomize & deploy
         run: |

@@ -2,7 +2,7 @@
 
 ## 1. Overview & Repository Structure
 
-Stage 3 packages and deploys the validated EduCloud Stage 2 application into the `educloud` namespace on Amazon EKS using Kustomize manifests, Docker Hub immutable image digests built by GitHub Actions, PodDisruptionBudgets, hostname topology spread constraints, and an AWS Load Balancer Controller Ingress.
+Stage 3 packages and deploys the validated EduCloud Stage 2 application into the `educloud` namespace on Amazon EKS using Kustomize manifests, Amazon ECR immutable image digests built by GitHub Actions, PodDisruptionBudgets, hostname topology spread constraints, and an AWS Load Balancer Controller Ingress.
 
 > **CI/CD Automation**: Container builds, SAST/SCA/secret/IaC/container/DAST security scans, SBOM generation, Docker Hub publishing, and EKS promotion are automated in [.github/workflows/educloud-devsecops-pipeline.yml](file:///vagrant/EduCloud/.github/workflows/educloud-devsecops-pipeline.yml) (see [stage-3-devsecops-cicd-guide.md](file:///vagrant/EduCloud/docs/stage-3-devsecops-cicd-guide.md)).
 
@@ -25,7 +25,7 @@ Stage 3 packages and deploys the validated EduCloud Stage 2 application into the
 │   │   └── kustomization.yaml
 │   └── overlays/
 │       └── eks/
-│           └── kustomization.yaml        # Docker Hub image coordinates & pinned tags/digests
+│           └── kustomization.yaml        # Amazon ECR image coordinates & pinned tags/digests
 ├── scripts/stage3/
 │   └── create-k8s-secrets.sh             # Generates/applies `educloud-secrets` out-of-band
 └── tests/load/
@@ -59,12 +59,14 @@ Before deploying EduCloud to EKS:
 
 ---
 
-## 3. Container Image Publishing (Docker Hub via GitHub Actions)
+## 3. Container Image Publishing (Amazon ECR via GitHub Actions)
 
-Images are built, scanned with Grype + Syft SBOMs, and pushed to Docker Hub (`docker.io/<DOCKERHUB_NAMESPACE>/educloud-<service>`) exclusively through the GitHub Actions pipeline in [.github/workflows/educloud-devsecops-pipeline.yml](file:///vagrant/EduCloud/.github/workflows/educloud-devsecops-pipeline.yml).
+Images are built, scanned with Grype + Syft SBOMs, and pushed to **Amazon ECR** (`165772574557.dkr.ecr.<REGION>.amazonaws.com/educloud/<service>`) via GitHub OIDC inside [.github/workflows/educloud-devsecops-pipeline.yml](file:///vagrant/EduCloud/.github/workflows/educloud-devsecops-pipeline.yml).
 
+- Repositories are provisioned in Terraform ([infra/terraform/ecr.tf](file:///vagrant/EduCloud/infra/terraform/ecr.tf)) with `IMMUTABLE` tags, `scan_on_push = true`, KMS encryption, `force_delete = true`, and a 10-image lifecycle policy.
 - Every image uses immutable tags (`sha-<12_char_sha>` and optional `v*.*.*` release tags) and is promoted to EKS by exact `@sha256:...` digest.
-- See [stage-3-devsecops-cicd-guide.md](file:///vagrant/EduCloud/docs/stage-3-devsecops-cicd-guide.md) for Docker Hub secret/variable setup, scanner gates, and OIDC EKS permissions.
+- EKS worker nodes pull from ECR natively via `AmazonEC2ContainerRegistryReadOnly` (no `imagePullSecrets` needed).
+- See [stage-3-devsecops-cicd-guide.md](file:///vagrant/EduCloud/docs/stage-3-devsecops-cicd-guide.md) for AWS OIDC setup, scanner gates, and EKS permissions.
 
 ---
 
