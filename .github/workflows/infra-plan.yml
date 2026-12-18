@@ -59,9 +59,11 @@ jobs:
       - name: Terraform Plan & Convert to Plan JSON
         env:
           TF_VAR_aws_region: ${{ env.AWS_REGION }}
-          TF_VAR_admin_principal_arns: ${{ vars.ADMIN_PRINCIPAL_ARNS || '[]' }}
+          RAW_ADMIN_ARNS: ${{ vars.ADMIN_PRINCIPAL_ARNS || '' }}
           TF_VAR_enable_ebs_csi_driver: ${{ vars.ENABLE_EBS_CSI_DRIVER || 'false' }}
         run: |
+          export TF_VAR_admin_principal_arns
+          TF_VAR_admin_principal_arns=$(python3 ../../scripts/ci/normalize-admin-arns.py)
           terraform plan -no-color -out=stage1.tfplan | tee ../../plan-summary.txt
           terraform show -json stage1.tfplan > tfplan.json
 
