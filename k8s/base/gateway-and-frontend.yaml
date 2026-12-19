@@ -18,6 +18,7 @@ spec:
         app.kubernetes.io/name: api-gateway
     spec:
       terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
@@ -29,6 +30,8 @@ spec:
         runAsNonRoot: true
         runAsUser: 1000
         runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: api-gateway
           image: educloud/api-gateway:v1.0.0
@@ -115,6 +118,7 @@ spec:
         app.kubernetes.io/name: frontend
     spec:
       terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
@@ -126,6 +130,8 @@ spec:
         runAsNonRoot: true
         runAsUser: 101
         runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: frontend
           image: educloud/frontend:v1.0.0

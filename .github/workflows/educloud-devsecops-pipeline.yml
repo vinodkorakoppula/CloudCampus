@@ -156,8 +156,8 @@ jobs:
               --config p/react \
               --config p/nodejs \
               --severity ERROR \
-              --sarif --output /src/reports/semgrep.sarif \
-              --json --output /src/reports/semgrep.json \
+              --sarif-output=/src/reports/semgrep.sarif \
+              --json-output=/src/reports/semgrep.json \
               --error \
               /src/app
 

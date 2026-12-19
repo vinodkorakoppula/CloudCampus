@@ -10,4 +10,5 @@ ENV API_GATEWAY_HOST=api-gateway \
     API_GATEWAY_PORT=3000
 COPY --from=builder /app/dist /usr/share/nginx/html
 COPY services/frontend/nginx/default.conf.template /etc/nginx/templates/default.conf.template
+USER 101
 EXPOSE 8080

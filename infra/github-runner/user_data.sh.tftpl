@@ -32,7 +32,8 @@ apt-get install -y \
   python3-pip \
   python3-yaml \
   tar \
-  unzip
+  unzip \
+  xz-utils
 
 # Docker Engine + Buildx + Compose v2
 install -m 0755 -d /etc/apt/keyrings
@@ -65,6 +66,14 @@ fi
 curl -fsSL "https://dl.k8s.io/release/${kubectl_version}/bin/linux/amd64/kubectl" -o /usr/local/bin/kubectl
 chmod 0755 /usr/local/bin/kubectl
 
+# Node.js 20 LTS (required on PATH by hashicorp/setup-terraform wrapper and Node tools)
+if ! command -v node >/dev/null 2>&1; then
+  TMP_NODE=$(mktemp -d)
+  curl -fsSL "https://nodejs.org/dist/v20.18.1/node-v20.18.1-linux-x64.tar.xz" -o "$${TMP_NODE}/node.tar.xz"
+  tar -xJf "$${TMP_NODE}/node.tar.xz" -C /usr/local --strip-components=1
+  rm -rf "$${TMP_NODE}"
+fi
+
 # ------------------------------------------------------------------------------
 # 3. Dedicated Runner User & GitHub Actions Runner Agent
 # ------------------------------------------------------------------------------
@@ -72,6 +81,9 @@ if ! id -u runner >/dev/null 2>&1; then
   useradd -m -s /bin/bash runner
 fi
 usermod -aG docker runner
+if id -u ubuntu >/dev/null 2>&1; then
+  usermod -aG docker ubuntu
+fi
 echo "runner ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/runner
 chmod 0440 /etc/sudoers.d/runner
 
