@@ -44,7 +44,7 @@ env:
 jobs:
   eks_upgrade_phase:
     name: Stage 4 - ${{ inputs.phase }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     if: vars.AWS_OIDC_ENABLED == 'true'
     environment:
       name: infrastructure-apply

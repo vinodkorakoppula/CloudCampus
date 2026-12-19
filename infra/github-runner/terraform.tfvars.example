@@ -1,0 +1,21 @@
+aws_region  = "us-east-2"
+environment = "lab"
+
+# Recommended: t3.large (2 vCPU, 8 GiB RAM) for smooth Stage 13 DAST + Grype.
+# Budget test option: t2.medium or t3.medium (4 GiB RAM + 4 GiB swap configured at boot).
+instance_type       = "t3.large"
+root_volume_size_gb = 50
+swap_size_gb        = 4
+
+github_repo_url = "https://github.com/vinodkorakoppula/CloudCampus"
+runner_name     = "educloud-ec2-runner"
+runner_labels   = ["self-hosted", "linux", "x64", "educloud"]
+
+# Deploy into the existing default VPC of us-east-2 (no new VPC or NAT Gateway created).
+use_default_vpc     = true
+create_vpc          = false
+associate_public_ip = true
+
+# Existing EC2 Key Pair in AWS (`educloud`). Optionally set your workstation /32 IP to open port 22.
+key_name         = "educloud"
+ssh_ingress_cidr = ""

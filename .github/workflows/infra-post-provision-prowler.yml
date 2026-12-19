@@ -31,7 +31,7 @@ permissions:
 jobs:
   prowler_and_eks_validation:
     name: Prowler AWS Posture & EKS Health Validation
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     if: vars.AWS_OIDC_ENABLED == 'true'
     env:
       AWS_REGION: ${{ inputs.aws_region || vars.AWS_REGION || 'us-east-2' }}

@@ -42,7 +42,7 @@ jobs:
   # ============================================================================
   checkout_meta:
     name: Stage 1 - Checkout & Metadata
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     outputs:
       short_sha: ${{ steps.meta.outputs.short_sha }}
       image_tag: ${{ steps.meta.outputs.image_tag }}
@@ -90,7 +90,7 @@ jobs:
   unit_tests:
     name: Stage 2-3 - Unit Tests (${{ matrix.target.name }})
     needs: checkout_meta
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     strategy:
       fail-fast: true
       matrix:
@@ -136,7 +136,7 @@ jobs:
   sast_semgrep:
     name: Stage 4 - SAST (Semgrep CE)
     needs: checkout_meta
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     permissions:
       contents: read
       security-events: write
@@ -175,7 +175,7 @@ jobs:
   sca_dependencies:
     name: Stage 5 - SCA (OSV-Scanner & npm audit)
     needs: checkout_meta
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -219,7 +219,7 @@ jobs:
   secret_scan_gitleaks:
     name: Stage 6 - Secret Scan (Gitleaks)
     needs: checkout_meta
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - name: Checkout full history for secret scan
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -250,7 +250,7 @@ jobs:
   filesystem_scan_grype:
     name: Stage 7 - Filesystem Scan (Grype)
     needs: checkout_meta
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -277,7 +277,7 @@ jobs:
   iac_scan_checkov:
     name: Stage 8 - IaC Scan (Checkov)
     needs: checkout_meta
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -318,7 +318,7 @@ jobs:
       - secret_scan_gitleaks
       - filesystem_scan_grype
       - iac_scan_checkov
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -354,7 +354,7 @@ jobs:
   build_and_scan_images:
     name: Stage 10-11 - Build & Scan (${{ matrix.service }})
     needs: [checkout_meta, build_app_artifacts]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -427,7 +427,7 @@ jobs:
     name: Stage 12 - Publish to Amazon ECR
     needs: [checkout_meta, build_and_scan_images]
     if: needs.checkout_meta.outputs.should_publish == 'true' && vars.AWS_OIDC_ENABLED == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     permissions:
       contents: read
       id-token: write
@@ -505,7 +505,7 @@ jobs:
   dast_isolated_test:
     name: Stage 13 - Isolated DAST (OWASP ZAP Baseline)
     needs: [checkout_meta, publish_ecr]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     permissions:
       contents: read
       id-token: write
@@ -602,7 +602,7 @@ jobs:
     name: Stage 14 - Deploy to Amazon EKS
     needs: [checkout_meta, dast_isolated_test]
     if: needs.checkout_meta.outputs.should_deploy == 'true' && vars.AWS_OIDC_ENABLED == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     environment:
       name: educloud-eks
     permissions:

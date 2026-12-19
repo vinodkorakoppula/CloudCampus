@@ -25,7 +25,7 @@ env:
 jobs:
   checkout_meta:
     name: Job 1 - Checkout & Metadata
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - name: Checkout exact commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -41,7 +41,7 @@ jobs:
   terraform_validate:
     name: Jobs 2-4 - Terraform Fmt, Init & Validate
     needs: checkout_meta
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: ${{ env.TF_WORKING_DIR }}
@@ -66,7 +66,7 @@ jobs:
   tflint:
     name: Job 5 - TFLint (AWS Ruleset)
     needs: checkout_meta
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -97,7 +97,7 @@ jobs:
   secret_scan_gitleaks:
     name: Job 6 - Gitleaks Secret Scan
     needs: checkout_meta
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - name: Checkout full history
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -125,7 +125,7 @@ jobs:
   iac_checkov:
     name: Job 7 - Checkov IaC Scan
     needs: checkout_meta
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -153,7 +153,7 @@ jobs:
   policy_conftest_source:
     name: Job 8 - OPA / Conftest (Source HCL2 Policy)
     needs: terraform_validate
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -180,7 +180,7 @@ jobs:
   infracost_estimate:
     name: Job 9 - Infracost Cost Estimate
     needs: terraform_validate
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     permissions:
       contents: read
       pull-requests: write

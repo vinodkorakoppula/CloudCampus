@@ -33,7 +33,7 @@ flowchart TD
 
     S23 & S4 & S5 & S6 & S7 & S8 --> S9["Stage 9: Build App Artifacts"]
     S9 --> S1011["Stages 10-11: Buildx + Syft SBOM + Grype Image Scan (8 images)"]
-    S1011 -->|"main / tag only"| S12["Stage 12: Push Docker Hub + Record @sha256 Digests"]
+    S1011 -->|"main / tag only"| S12["Stage 12: Push Amazon ECR + Record @sha256 Digests"]
     S12 --> S13["Stage 13: Isolated Compose + Health + OWASP ZAP DAST + Teardown"]
     S13 -->|"educloud-eks Env Approval"| S14["Stage 14: Deploy @sha256 Digests to EKS + E2E + k6 Baseline"]
 ```

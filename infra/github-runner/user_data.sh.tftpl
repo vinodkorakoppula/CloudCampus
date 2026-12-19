@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+set -euo pipefail
+exec > >(tee -a /var/log/educloud-runner-bootstrap.log) 2>&1
+
+export DEBIAN_FRONTEND=noninteractive
+
+# ------------------------------------------------------------------------------
+# 1. Configure Swap (important headroom for Stage 13 DAST + Grype on 4 GiB EC2)
+# ------------------------------------------------------------------------------
+SWAP_GB="${swap_size_gb}"
+if [[ "$${SWAP_GB}" -gt 0 ]] && [[ ! -f /swapfile ]]; then
+  fallocate -l "$${SWAP_GB}G" /swapfile
+  chmod 600 /swapfile
+  mkswap /swapfile
+  swapon /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
+# ------------------------------------------------------------------------------
+# 2. Base Tooling Required Across All 14 DevSecOps & Infra Pipeline Stages
+# ------------------------------------------------------------------------------
+apt-get update
+apt-get install -y \
+  ca-certificates \
+  curl \
+  gnupg \
+  git \
+  jq \
+  lsb-release \
+  openssl \
+  python3 \
+  python3-pip \
+  python3-yaml \
+  tar \
+  unzip
+
+# Docker Engine + Buildx + Compose v2
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+chmod a+r /etc/apt/keyrings/docker.asc
+echo \
+  "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu \
+  $(. /etc/os-release && echo "$${VERSION_CODENAME}") stable" > /etc/apt/sources.list.d/docker.list
+
+apt-get update
+apt-get install -y \
+  docker-ce \
+  docker-ce-cli \
+  containerd.io \
+  docker-buildx-plugin \
+  docker-compose-plugin
+
+systemctl enable --now docker
+
+# AWS CLI v2
+if ! command -v aws >/dev/null 2>&1; then
+  TMP_AWS=$(mktemp -d)
+  curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "$${TMP_AWS}/awscliv2.zip"
+  unzip -q "$${TMP_AWS}/awscliv2.zip" -d "$${TMP_AWS}"
+  "$${TMP_AWS}/aws/install" --update
+  rm -rf "$${TMP_AWS}"
+fi
+
+# kubectl
+curl -fsSL "https://dl.k8s.io/release/${kubectl_version}/bin/linux/amd64/kubectl" -o /usr/local/bin/kubectl
+chmod 0755 /usr/local/bin/kubectl
+
+# ------------------------------------------------------------------------------
+# 3. Dedicated Runner User & GitHub Actions Runner Agent
+# ------------------------------------------------------------------------------
+if ! id -u runner >/dev/null 2>&1; then
+  useradd -m -s /bin/bash runner
+fi
+usermod -aG docker runner
+echo "runner ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/runner
+chmod 0440 /etc/sudoers.d/runner
+
+RUNNER_DIR="/opt/actions-runner"
+mkdir -p "$${RUNNER_DIR}"
+RUNNER_VERSION=$(curl -fsSL https://api.github.com/repos/actions/runner/releases/latest | jq -r '.tag_name' | sed 's/^v//')
+curl -fsSL "https://github.com/actions/runner/releases/download/v$${RUNNER_VERSION}/actions-runner-linux-x64-$${RUNNER_VERSION}.tar.gz" \
+  | tar -xz -C "$${RUNNER_DIR}"
+chown -R runner:runner "$${RUNNER_DIR}"
+
+# Helper for manual registration via AWS SSM Session Manager if no SSM PAT exists
+cat <<'HELPER' > "$${RUNNER_DIR}/register-runner.sh"
+#!/usr/bin/env bash
+set -euo pipefail
+TOKEN="$${1:?Usage: $0 <GITHUB_RUNNER_REGISTRATION_TOKEN>}"
+cd /opt/actions-runner
+sudo -u runner ./config.sh \
+  --unattended \
+  --url "${github_repo_url}" \
+  --token "$${TOKEN}" \
+  --name "${runner_name}" \
+  --labels "${runner_labels}" \
+  --replace
+./svc.sh install runner
+./svc.sh start
+HELPER
+chmod 0755 "$${RUNNER_DIR}/register-runner.sh"
+
+# Optional unattended registration using a PAT stored in AWS SSM Parameter Store
+GITHUB_PAT=$(aws ssm get-parameter \
+  --region "${aws_region}" \
+  --name "${ssm_pat_parameter_name}" \
+  --with-decryption \
+  --query 'Parameter.Value' \
+  --output text 2>/dev/null || true)
+
+if [[ -n "$${GITHUB_PAT}" && "$${GITHUB_PAT}" != "None" ]]; then
+  REPO_PATH=$(echo "${github_repo_url}" | sed -E 's#https?://github\.com/##; s#\.git$##; s#/*$##')
+  REG_TOKEN=$(curl -fsSL -X POST \
+    -H "Accept: application/vnd.github+json" \
+    -H "Authorization: Bearer $${GITHUB_PAT}" \
+    -H "X-GitHub-Api-Version: 2022-11-28" \
+    "https://api.github.com/repos/$${REPO_PATH}/actions/runners/registration-token" | jq -r '.token')
+
+  if [[ -n "$${REG_TOKEN}" && "$${REG_TOKEN}" != "null" ]]; then
+    cd "$${RUNNER_DIR}"
+    sudo -u runner ./config.sh \
+      --unattended \
+      --url "${github_repo_url}" \
+      --token "$${REG_TOKEN}" \
+      --name "${runner_name}" \
+      --labels "${runner_labels}" \
+      --replace
+    ./svc.sh install runner
+    ./svc.sh start
+  fi
+fi
+
+# Daily cleanup of stale Docker images/build cache > 48h to protect root EBS space
+cat <<'PRUNE' > /etc/cron.daily/educloud-docker-prune
+#!/usr/bin/env bash
+docker system prune -af --filter "until=48h" >/dev/null 2>&1 || true
+PRUNE
+chmod 0755 /etc/cron.daily/educloud-docker-prune

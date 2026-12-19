@@ -39,7 +39,7 @@ env:
 jobs:
   apply_or_destroy:
     name: Terraform ${{ inputs.action }} (Protected)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     environment:
       name: infrastructure-apply
     outputs:
