@@ -196,7 +196,7 @@ jobs:
       - name: Run supplementary npm audit (report)
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "20.18.1"
+          node-version: "24"
 
       - name: Collect npm audit reports
         run: |
@@ -677,7 +677,7 @@ jobs:
       - name: Verify pods, endpoints, and run end-to-end acceptance + k6 baseline
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "20.18.1"
+          node-version: "24"
 
       - name: Run EKS smoke, E2E student workflow, and k6 baseline test
         run: |
