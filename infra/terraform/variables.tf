@@ -177,6 +177,18 @@ variable "enable_ebs_csi_driver" {
   default     = false
 }
 
+variable "enable_alb_controller" {
+  description = "Whether to install the AWS Load Balancer Controller via Helm into kube-system (required for EduCloud ALB Ingress)."
+  type        = bool
+  default     = true
+}
+
+variable "alb_controller_chart_version" {
+  description = "Helm chart version for aws-load-balancer-controller (https://aws.github.io/eks-charts)."
+  type        = string
+  default     = "3.8.0"
+}
+
 variable "additional_tags" {
   description = "Additional resource tags merged onto all taggable AWS resources."
   type        = map(string)
