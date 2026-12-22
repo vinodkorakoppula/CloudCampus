@@ -113,3 +113,8 @@ output "ecr_repository_urls" {
   description = "Map of EduCloud service names to Amazon ECR repository URLs."
   value       = { for k, repo in aws_ecr_repository.educloud : k => repo.repository_url }
 }
+
+output "alb_controller_role_arn" {
+  description = "IRSA IAM role ARN for the AWS Load Balancer Controller (when enabled)."
+  value       = var.enable_alb_controller ? aws_iam_role.alb_controller[0].arn : null
+}
