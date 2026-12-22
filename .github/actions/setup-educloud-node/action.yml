@@ -1,5 +1,5 @@
 name: Setup EduCloud Node.js & Dependencies
-description: Install pinned Node.js 20.18.1 and run reproducible npm ci for @educloud/common and target service
+description: Install Node.js 24 and run reproducible npm ci for @educloud/common and target service
 
 inputs:
   working-directory:
@@ -13,10 +13,10 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Setup Node.js 20.18.1
+    - name: Setup Node.js 24
       uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
       with:
-        node-version: "20.18.1"
+        node-version: "24"
         cache: "npm"
         cache-dependency-path: |
           app/packages/common/package-lock.json

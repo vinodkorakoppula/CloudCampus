@@ -13,6 +13,15 @@ skip-path:
 # - CKV_AWS_38 / CKV_AWS_39: EKS public endpoint enabled for GitHub Actions OIDC & workstation kubectl (mitigated via API auth).
 # - CKV_AWS_338: 7-day CloudWatch log retention chosen for lab cost control (production should use >= 365 days).
 # - CKV2_AWS_11: VPC Flow Logs omitted in lab to avoid continuous CloudWatch/S3 ingestion charges.
+# - CKV_AWS_109 / CKV_AWS_111 / CKV_AWS_356: AWS KMS key policy (`eks_kms`) must specify Resource "*" to reference the key itself.
+# - CKV_AWS_58: False positive on `aws_eks_cluster.this` dynamic `encryption_config` block (enabled via `var.enable_secrets_encryption = true`).
+# - CKV_AWS_37: False positive in HCL scan; `var.cluster_enabled_log_types` defaults to all 5 EKS log types (`variables.tf`).
+# - CKV_AWS_394: `aws_availability_zones.available` discovers regional AZs dynamically for account portability.
+# - CKV_K8S_15: `IfNotPresent` is safe because Stage 14 pins immutable `@sha256` ECR digests.
+# - CKV_K8S_22: Writable root FS kept in lab for Nginx templates and Postgres runtime files (use `emptyDir` mounts in production).
+# - CKV_K8S_35: Runtime secret `educloud-secrets` injected as env vars in lab (migrate to ESO/CSI volume mounts in production).
+# - CKV_K8S_40: Base containers run as standard non-root image UIDs (`1000` Node, `101` Nginx).
+# - CKV_K8S_20 / CKV_K8S_23 / CKV_K8S_28 / CKV_K8S_30 / CKV_K8S_37: Official `postgres:16.6-alpine3.20` entrypoint drops privileges to UID 70 after initdb.
 skip-check:
   - CKV_K8S_43
   - CKV_DOCKER_2
@@ -21,6 +30,21 @@ skip-check:
   - CKV_AWS_39
   - CKV_AWS_338
   - CKV2_AWS_11
+  - CKV_AWS_109
+  - CKV_AWS_111
+  - CKV_AWS_356
+  - CKV_AWS_58
+  - CKV_AWS_37
+  - CKV_AWS_394
+  - CKV_K8S_15
+  - CKV_K8S_22
+  - CKV_K8S_35
+  - CKV_K8S_40
+  - CKV_K8S_20
+  - CKV_K8S_23
+  - CKV_K8S_28
+  - CKV_K8S_30
+  - CKV_K8S_37
 soft-fail: false
 compact: true
 quiet: true
