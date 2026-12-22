@@ -50,6 +50,7 @@ spec:
     spec:
       terminationGracePeriodSeconds: 30
       automountServiceAccountToken: false
+      enableServiceLinks: false
       securityContext:
         fsGroup: 999
         seccompProfile:

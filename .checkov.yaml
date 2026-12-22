@@ -17,6 +17,7 @@ skip-path:
 # - CKV_AWS_58: False positive on `aws_eks_cluster.this` dynamic `encryption_config` block (enabled via `var.enable_secrets_encryption = true`).
 # - CKV_AWS_37: False positive in HCL scan; `var.cluster_enabled_log_types` defaults to all 5 EKS log types (`variables.tf`).
 # - CKV_AWS_394: `aws_availability_zones.available` discovers regional AZs dynamically for account portability.
+# - CKV_AWS_290 / CKV_AWS_355: Official AWS Load Balancer Controller IAM policy (`alb_controller_iam_policy.json`) uses Resource "*" for ELB/EC2 actions.
 # - CKV_K8S_15: `IfNotPresent` is safe because Stage 14 pins immutable `@sha256` ECR digests.
 # - CKV_K8S_22: Writable root FS kept in lab for Nginx templates and Postgres runtime files (use `emptyDir` mounts in production).
 # - CKV_K8S_35: Runtime secret `educloud-secrets` injected as env vars in lab (migrate to ESO/CSI volume mounts in production).
@@ -36,6 +37,8 @@ skip-check:
   - CKV_AWS_58
   - CKV_AWS_37
   - CKV_AWS_394
+  - CKV_AWS_290
+  - CKV_AWS_355
   - CKV_K8S_15
   - CKV_K8S_22
   - CKV_K8S_35
