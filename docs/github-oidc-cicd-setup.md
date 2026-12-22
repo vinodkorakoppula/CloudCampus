@@ -182,6 +182,7 @@ cat <<'EOF' > /tmp/educloud-stage1-cicd-policy.json
         "iam:AttachRolePolicy",
         "iam:DetachRolePolicy",
         "iam:PutRolePolicy",
+        "iam:GetRolePolicy",
         "iam:DeleteRolePolicy",
         "iam:TagRole",
         "iam:UntagRole",
