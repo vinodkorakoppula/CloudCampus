@@ -670,7 +670,56 @@ jobs:
 
           kubectl apply -k k8s/overlays/eks
 
-          for deploy in postgres user-service course-service enrollment-service progress-service assessment-service notification-service api-gateway frontend; do
+          # Wait for PostgreSQL first so we can verify/sync credentials before
+          # the 6 backend deployments rely on SCRAM-SHA-256 auth against pod IP.
+          kubectl -n "${{ env.K8S_NAMESPACE }}" rollout status "deployment/postgres" --timeout=300s
+
+          NS="${{ env.K8S_NAMESPACE }}"
+          SECRET_PW_HASH=$(kubectl -n "$NS" get secret educloud-secrets -o jsonpath='{.data.PGPASSWORD}' | base64 -d | sha256sum | awk '{print $1}')
+          PG_ENV_HASH=$(kubectl -n "$NS" exec deploy/postgres -- sh -c 'printf "%s" "$POSTGRES_PASSWORD" | sha256sum | awk "{print \$1}"')
+
+          SYNC_OUT=$(kubectl -n "$NS" get secret educloud-secrets -o jsonpath='{.data.PGPASSWORD}' \
+            | kubectl -n "$NS" exec -i deploy/postgres -- sh -c '
+                set -eu
+                PW="$(base64 -d)"
+                POD_IP="$(hostname -i | awk "{print \$1}")"
+                if [ -z "$POD_IP" ]; then
+                  echo "ERROR: Could not resolve postgres pod IP." >&2
+                  exit 1
+                fi
+                if PGPASSWORD="$PW" psql -v ON_ERROR_STOP=1 -h "$POD_IP" -U "$POSTGRES_USER" -d postgres -tAc "SELECT 1" >/dev/null 2>&1; then
+                  echo "PG_AUTH_SYNCED=false"
+                  exit 0
+                fi
+                U_SQL="$(printf "%s" "$POSTGRES_USER" | sed "s/\"/\"\"/g")"
+                PW_SQL="$(printf "%s" "$PW" | sed "s/'\''/'\'''\''/g")"
+                printf "SET standard_conforming_strings = on;\nALTER ROLE \"%s\" WITH PASSWORD '\''%s'\'';\n" "$U_SQL" "$PW_SQL" \
+                  | psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres >/dev/null
+                PGPASSWORD="$PW" psql -v ON_ERROR_STOP=1 -h "$POD_IP" -U "$POSTGRES_USER" -d postgres -tAc "SELECT 1" >/dev/null
+                echo "PG_AUTH_SYNCED=true"
+              ')
+          echo "$SYNC_OUT"
+
+          NEEDS_BACKEND_RESTART="false"
+          if echo "$SYNC_OUT" | grep -q '^PG_AUTH_SYNCED=true$'; then
+            NEEDS_BACKEND_RESTART="true"
+          fi
+
+          if [[ "$SECRET_PW_HASH" != "$PG_ENV_HASH" ]]; then
+            echo "Detected stale POSTGRES_PASSWORD env on running postgres pod; restarting deployment/postgres."
+            kubectl -n "$NS" rollout restart deployment/postgres
+            kubectl -n "$NS" rollout status deployment/postgres --timeout=300s
+            NEEDS_BACKEND_RESTART="true"
+          fi
+
+          if [[ "$NEEDS_BACKEND_RESTART" == "true" ]]; then
+            echo "Restarting backend microservices so all pods load the synced educloud-secrets."
+            kubectl -n "$NS" rollout restart deployment \
+              user-service course-service enrollment-service \
+              progress-service assessment-service notification-service
+          fi
+
+          for deploy in user-service course-service enrollment-service progress-service assessment-service notification-service api-gateway frontend; do
             kubectl -n "${{ env.K8S_NAMESPACE }}" rollout status "deployment/${deploy}" --timeout=300s
           done
 
