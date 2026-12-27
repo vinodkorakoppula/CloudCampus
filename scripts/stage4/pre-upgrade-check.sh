@@ -80,7 +80,29 @@ if [[ -n "$UNREADY_DEPLOY" ]]; then
   exit 1
 fi
 
-echo "=== 6. Check Postgres EBS Volume ID for pre-upgrade snapshot backup ==="
+echo "=== 6. Verify PostgreSQL SCRAM-SHA-256 auth matches educloud-secrets ==="
+# Connect to the postgres pod IP (not 127.0.0.1, which uses pg_hba.conf trust)
+# so secret/initdb drift is caught BEFORE any node drain begins.
+SECRET_PW_HASH=$(kubectl -n "$NAMESPACE" get secret educloud-secrets -o jsonpath='{.data.PGPASSWORD}' | base64 -d | sha256sum | awk '{print $1}')
+PG_ENV_HASH=$(kubectl -n "$NAMESPACE" exec deploy/postgres -- sh -c 'printf "%s" "$POSTGRES_PASSWORD" | sha256sum | awk "{print \$1}"')
+if [[ "$SECRET_PW_HASH" != "$PG_ENV_HASH" ]]; then
+  echo "ERROR: educloud-secrets PGPASSWORD differs from running postgres pod env! Sync before upgrading." >&2
+  exit 1
+fi
+if ! kubectl -n "$NAMESPACE" get secret educloud-secrets -o jsonpath='{.data.PGPASSWORD}' \
+  | kubectl -n "$NAMESPACE" exec -i deploy/postgres -- sh -c '
+      set -eu
+      PW="$(base64 -d)"
+      POD_IP="$(hostname -i | awk "{print \$1}")"
+      [ -n "$POD_IP" ]
+      PGPASSWORD="$PW" psql -v ON_ERROR_STOP=1 -h "$POD_IP" -U "$POSTGRES_USER" -d postgres -tAc "SELECT 1" >/dev/null
+    '; then
+  echo "ERROR: PostgreSQL SCRAM-SHA-256 auth failed for educloud-secrets PGPASSWORD against pod IP! Sync ALTER ROLE before upgrading." >&2
+  exit 1
+fi
+echo "PostgreSQL SCRAM-SHA-256 auth and secret fingerprint match."
+
+echo "=== 7. Check Postgres EBS Volume ID for pre-upgrade snapshot backup ==="
 PVC_PV=$(kubectl -n "$NAMESPACE" get pvc postgres-pvc -o jsonpath='{.spec.volumeName}')
 EBS_VOL=$(kubectl get pv "$PVC_PV" -o jsonpath='{.spec.csi.volumeHandle}')
 echo "Postgres PV=${PVC_PV} EBS_VOLUME_ID=${EBS_VOL}" | tee "$REPORT_DIR/postgres-volume.txt"
